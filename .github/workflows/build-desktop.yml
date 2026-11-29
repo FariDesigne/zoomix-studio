@@ -26,13 +26,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
+      # FIX: removed "cache: npm" because the repo has no package-lock.json,
+      # which is what caused "Dependencies lock file is not found".
+      # (If you commit package-lock.json later, you can add "cache: npm" back.)
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
-          
+          package-manager-cache: false
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -45,22 +48,24 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-- name: Install frontend dependencies
-  run: npm install --legacy-peer-deps
 
-- name: Build Tauri bundles (.exe / .msi / .dmg)
-  uses: tauri-apps/tauri-action@v0
-  env:
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  with:
-    tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-    releaseName: 'Zoomix Studio ${{ github.ref_name }}'
-    releaseBody: 'Zoomix Studio Desktop installers for Windows (.exe / .msi) and macOS (.dmg).'
-    releaseDraft: true
-    prerelease: false
-    args: ${{ matrix.args }}
-    tauriScript: npx tauri
-- name: Upload desktop installers as Workflow Artifacts
+      # FIX: plain "npm install" since there is no lock file for "npm ci".
+      - name: Install frontend dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build Tauri bundles (.exe / .msi / .dmg)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: 'Zoomix Studio ${{ github.ref_name }}'
+          releaseBody: 'Zoomix Studio Desktop installers for Windows (.exe / .msi) and macOS (.dmg).'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Upload desktop installers as Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: zoomix-studio-${{ matrix.target-label }}
