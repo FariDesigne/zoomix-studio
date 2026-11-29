@@ -312,7 +312,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
             className={`text-[11px] leading-relaxed rounded-lg px-3 py-2 border ${
               isDesktopApp
                 ? 'text-[#A7F3D0] bg-[#064E3B]/25 border-[#10B981]/35'
-                : 'text-[#98A2B8] bg-[#141822] border-[#252B3B]'
+                : 'text-[#FDE68A] bg-[#78350F]/30 border-[#F59E0B]/40'
             }`}
           >
             {isDesktopApp ? t.cursorAutoTransformDesktopHint : t.cursorAutoTransformWebHint}

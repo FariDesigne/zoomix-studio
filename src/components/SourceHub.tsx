@@ -89,6 +89,8 @@ export const SourceHub: React.FC<SourceHubProps> = ({
       ? (window as unknown as {
           kadrDesktop?: {
             isElectron?: boolean;
+            isTauri?: boolean;
+            isDesktop?: boolean;
             listCaptureSources?: () => Promise<DesktopCaptureSource[]>;
             updateOverlayConfig?: (cfg: CursorConfig) => Promise<boolean>;
           };
@@ -497,7 +499,9 @@ export const SourceHub: React.FC<SourceHubProps> = ({
             cursor={cursor}
             onUpdateCursor={onUpdateCursor}
             showInteractivePreview
-            isDesktopApp={Boolean(kadrDesktop?.isElectron)}
+            isDesktopApp={Boolean(
+              kadrDesktop?.isElectron || kadrDesktop?.isTauri || kadrDesktop?.isDesktop
+            )}
           />
         </div>
       </div>

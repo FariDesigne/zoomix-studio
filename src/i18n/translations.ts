@@ -502,7 +502,7 @@ const ar: Translations = {
   cursorAutoTransformDesktopHint:
     'يعمل تلقائياً مثل Camtasia: عند بدء التسجيل يختفي سهم النظام ويتحول مؤشر حاسوبك فوراً إلى الشكل المختار هنا دون ظهور سهمين.',
   cursorAutoTransformWebHint:
-    'في متصفح الويب تمنع الحماية تغيير سهم النظام خارج التبويب؛ لتفعيل التحويل التلقائي الشامل للماوس استخدم نسخة سطح المكتب (Zoomix Studio Desktop).',
+    'تنبيه: أنت تسجّل الآن من نسخة المتصفح (Web/PWA)، والمتصفح يمنع إخفاء أو تبديل مؤشر النظام خارج هذه الصفحة. لتحويل الماوس تلقائياً أثناء التسجيل مثل Camtasia، شغّل نسخة سطح المكتب (Windows .exe أو macOS .dmg).',
   cursorAutoTrackedSummary: (count) =>
     `تم تسجيل حركة الماوس تلقائياً (${count} نقطة) — يمكنك تغيير شكل المؤشر أو حجمه أو تأثيراته أعلاه بحرية.`,
   cursorAutoTraceBtn: 'تتبع الماوس للفيديو المستورد',
@@ -790,7 +790,7 @@ const en: Translations = {
   cursorAutoTransformDesktopHint:
     'Camtasia-style automatic switch: once recording starts, your OS pointer automatically turns into the selected style everywhere with zero double cursor.',
   cursorAutoTransformWebHint:
-    'Browsers restrict changing the OS cursor outside the tab; run Zoomix Studio Desktop (.exe) for automatic global cursor transformation.',
+    'Browsers restrict changing the OS cursor outside the tab; run Zoomix Studio Desktop (Windows .exe or macOS .dmg) for automatic global cursor transformation.',
   cursorAutoTrackedSummary: (count) =>
     `Cursor path recorded automatically (${count} points) — adjust cursor style, size, or click effects above anytime.`,
   cursorAutoTraceBtn: 'Track Cursor for Imported Video',

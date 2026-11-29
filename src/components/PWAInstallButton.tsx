@@ -18,7 +18,18 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     desktopOS === 'macos' ? 'macos' : 'windows'
   );
 
-  if (isInstalled || !isDesktopSupportedOS) return null;
+  const isDesktopWrapper =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as {
+        kadrDesktop?: { isElectron?: boolean; isTauri?: boolean; isDesktop?: boolean };
+        __TAURI_INTERNALS__?: unknown;
+      }).kadrDesktop?.isDesktop ||
+        (window as unknown as { kadrDesktop?: { isElectron?: boolean } }).kadrDesktop?.isElectron ||
+        (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    );
+
+  if (isInstalled || !isDesktopSupportedOS || isDesktopWrapper) return null;
 
   const detectedLabel = desktopOS === 'macos' ? 'macOS' : 'Windows';
 
