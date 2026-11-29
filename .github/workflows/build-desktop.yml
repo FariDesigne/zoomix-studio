@@ -28,14 +28,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      # FIX: removed "cache: npm" because the repo has no package-lock.json,
-      # which is what caused "Dependencies lock file is not found".
-      # (If you commit package-lock.json later, you can add "cache: npm" back.)
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
           node-version: 22
           package-manager-cache: false
+
+      # FIX: the project uses Bun (tauri-action runs "bun tauri build"),
+      # so Bun must be installed on the runner.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -49,9 +53,9 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      # FIX: plain "npm install" since there is no lock file for "npm ci".
+      # FIX: install frontend dependencies with Bun instead of npm.
       - name: Install frontend dependencies
-        run: npm install --legacy-peer-deps
+        run: bun install
 
       - name: Build Tauri bundles (.exe / .msi / .dmg)
         uses: tauri-apps/tauri-action@v0
@@ -66,6 +70,7 @@ jobs:
           args: ${{ matrix.args }}
 
       - name: Upload desktop installers as Workflow Artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: zoomix-studio-${{ matrix.target-label }}
@@ -75,4 +80,3 @@ jobs:
             src-tauri/target/**/release/bundle/dmg/*.dmg
           if-no-files-found: warn
           retention-days: 30
-
