@@ -1,11 +1,37 @@
-<div align="center">
+# Kadr Studio — كادر ستوديو
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+تطبيق ويب تفاعلي باللغتين العربية والإنجليزية لتسجيل الشاشة وصناعة شروحات احترافية مع حركة زوم سلسة، وتنسيق الإطار والخلفية، وتصدير الفيديو بدون علامة مائية — قابل للتشغيل محلياً، التثبيت كتطبيق PWA، أو التحويل إلى برنامج `.exe` لنظام Windows.
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## الطريقة 1: التشغيل المباشر بعد فك ضغط ملف ZIP (Windows / macOS / Linux)
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+### المتطلبات
+- **Node.js 18** أو أحدث (https://nodejs.org)
 
-</div>
+### على نظام Windows
+1. فك ضغط ملف الـ ZIP.
+2. انقر نقراً مزدوجاً على **`start-windows.bat`**.
+3. انتظر ثوانٍ حتى يكتمل تجهيز الخادم على `http://localhost:3000` ثم سيفتح المتصفح تلقائياً.
+
+### على نظام macOS أو Linux
+```bash
+chmod +x start-mac-linux.sh
+./start-mac-linux.sh
+```
+
+---
+
+## الطريقة 2: التثبيت المباشر كتطبيق سطح مكتب بدون بناء (أسرع طريقة)
+عند فتح التطبيق في **Chrome** أو **Edge** عبر `http://localhost:3000`:
+- اضغط زر **"تثبيت التطبيق على الجهاز"** أسفل الشاشة أو أيقونة التثبيت في شريط العنوان.
+- سيتم إنشاء اختصار مستقل للتطبيق على سطح المكتب وقائمة ابدأ ويعمل في نافذة مستقلة.
+
+---
+
+## الطريقة 3: إنشاء ملف برنامج `Kadr Studio.exe` لنظام Windows
+1. تأكد من تثبيت Node.js 18+ على جهازك.
+2. انقر نقراً مزدوجاً على **`build-exe-windows.bat`**.
+3. بعد الانتهاء سيُفتح مجلد `desktop\dist-exe` تلقائياً وفيه:
+   - نسخة محمولة جاهزة للتشغيل فوراً بدون تثبيت (`Kadr Studio 1.0.0.exe`).
+   - ملف تثبيت قياسي (`Kadr Studio Setup 1.0.0.exe`).

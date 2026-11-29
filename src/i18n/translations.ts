@@ -1,0 +1,814 @@
+import { Language } from '../types/studio';
+
+export interface Translations {
+  brandName: string;
+  navSource: string;
+  navSaveProject: string;
+  navStyle: string;
+  langSwitch: string;
+  exportCta: string;
+
+  // Empty / Source Stage
+  heroTitle: string;
+  recordScreenBtn: string;
+  uploadCardTitle: string;
+  uploadDropLabel: string;
+  loadSampleBtn: string;
+  generatingSample: string;
+  dropHint: string;
+
+  // Screen Recorder Options
+  recorderTitle: string;
+  systemAudioLabel: string;
+  micAudioLabel: string;
+  fpsLabel: string;
+  recordingQualityLabel: string;
+  qualityMediumLabel: string;
+  qualityGoodLabel: string;
+  qualityExcellentLabel: string;
+  qualityMediumHint: string;
+  qualityGoodHint: string;
+  qualityExcellentHint: string;
+  startRecordingBtn: string;
+  stopRecordingBtn: string;
+  pauseRecordingBtn: string;
+  resumeRecordingBtn: string;
+  cancelBtn: string;
+  recordingLive: string;
+  recordingPaused: string;
+  countdownLabel: string;
+  browserNoScreenCapture: string;
+  systemAudioMissingNotice: string;
+  micDeniedNotice: string;
+  screenDeniedNotice: string;
+  iframeBlockedNotice: string;
+  openInNewTabBtn: string;
+  fileDecodeError: string;
+  capturePickerTitle: string;
+  captureFilterAll: string;
+  captureFilterWindows: string;
+  captureFilterScreens: string;
+  captureSourceScreenLabel: string;
+  captureSourceWindowLabel: string;
+  capturePickerEmpty: string;
+  captureRefreshBtn: string;
+  includeWindowPopupsLabel: string;
+  includeWindowPopupsHint: string;
+
+  // Preview & Transport
+  playLabel: string;
+  pauseLabel: string;
+  addZoomHere: string;
+  pickFocusPoint: string;
+  pickingFocusHint: string;
+  traceCursorBtn: string;
+  tracingCursorHint: string;
+  followCursorInZoomLabel: string;
+  clearCursorTrackBtn: string;
+  cursorTrackPointsCount: (count: number) => string;
+  speedLabel: string;
+  mutePreview: string;
+  unmutePreview: string;
+  sourceMeta: (w: number, h: number, origin: string) => string;
+  originRecorded: string;
+  originUploaded: string;
+  originSample: string;
+
+  // Timeline
+  timelineTitle: string;
+  zoomTrackLabel: string;
+  noZoomSegmentsHint: string;
+  segmentLabel: (index: number, scale: string) => string;
+  deleteSegment: string;
+  duplicateSegment: string;
+  autoGenerateZooms: string;
+  undoBtn: string;
+  redoBtn: string;
+
+  // Inspector Tabs
+  tabZoom: string;
+  tabEffects: string;
+  tabFrame: string;
+  tabBackground: string;
+  tabCursor: string;
+
+  // Timeline Tools (Cut, Spotlight, Blur)
+  timelineZoomLabel: string;
+  splitClipBtn: string;
+  splitClipDisabledHint: string;
+  deleteClipBtn: string;
+  clipTrackLabel: string;
+  addSpotlightBtn: string;
+  addBlurBtn: string;
+  spotlightTrackLabel: string;
+  blurTrackLabel: string;
+  spotlightSegmentLabel: (index: number) => string;
+  blurSegmentLabel: (index: number) => string;
+
+  // Effects Inspector (Spotlight & Blur)
+  noEffectSelectedTitle: string;
+  noEffectSelectedBody: string;
+  effectShapeLabel: string;
+  shapeCircle: string;
+  shapeSquare: string;
+  shapeRectangle: string;
+  blurTargetLabel: string;
+  blurTargetInside: string;
+  blurTargetOutside: string;
+  spotlightIntensityLabel: string;
+  blurIntensityLabel: string;
+  effectFeatherLabel: string;
+  effectRadiusLabel: string;
+  effectFadeLabel: string;
+  onCanvasDragHint: string;
+
+  // Zoom Inspector
+  noSegmentSelectedTitle: string;
+  noSegmentSelectedBody: string;
+  zoomScaleLabel: string;
+  startTimeLabel: string;
+  endTimeLabel: string;
+  transitionLabel: string;
+  easingLabel: string;
+  easingCubic: string;
+  easingExpo: string;
+  easingSpring: string;
+  easingLinear: string;
+  focusPositionLabel: string;
+  focusResetCenter: string;
+  focusFollowingCursorHint: string;
+  pickOnCanvasBtn: string;
+  threeDMotionLabel: string;
+  threeDResetFlat: string;
+  threeDPresetFlat: string;
+  threeDPresetDynamic: string;
+  threeDPresetTiltLeft: string;
+  threeDPresetTiltRight: string;
+  threeDPresetTiltUp: string;
+  threeDPresetTiltDown: string;
+  threeDPresetSweep: string;
+  threeDPresetCustom: string;
+  threeDRotateXLabel: string;
+  threeDRotateYLabel: string;
+  threeDRotateZLabel: string;
+  threeDPerspectiveLabel: string;
+  zoomCardScaleLabel: string;
+  zoomCardOffsetXLabel: string;
+  zoomCardOffsetYLabel: string;
+  zoomCardOffsetReset: string;
+  whooshSoundLabel: string;
+  whooshNone: string;
+  whooshSoft: string;
+  whooshCinematic: string;
+  whooshModern: string;
+  whooshVolumeLabel: string;
+  whooshPreviewBtn: string;
+  whooshApplyAllBtn: string;
+
+  // Frame Inspector
+  aspectRatioLabel: string;
+  aspectAuto: string;
+  freeZoomSectionLabel: string;
+  freeScaleLabel: string;
+  freeOffsetXLabel: string;
+  freeOffsetYLabel: string;
+  freeFillBtn: string;
+  freeResetBtn: string;
+  paddingLabel: string;
+  radiusLabel: string;
+  shadowLabel: string;
+  windowBarLabel: string;
+  windowBarThemeDark: string;
+  windowBarThemeLight: string;
+
+  // Background Inspector
+  bgTypeLabel: string;
+  bgGradient: string;
+  bgSolid: string;
+  bgImage: string;
+  solidColorLabel: string;
+  uploadBgImage: string;
+  removeBgImage: string;
+  bgBlurLabel: string;
+  bgDimLabel: string;
+
+  // Cursor Inspector & Pre-Recording Studio
+  cursorPanelTitle: string;
+  cursorPreviewTestHint: string;
+  cursorSizeMultiplierLabel: string;
+  cursorSizeReset: string;
+  cursorStyleLabel: string;
+  cursorCatClassic: string;
+  cursorCatModern: string;
+  cursorCatHand: string;
+  cursorCatColored: string;
+  clickEffectLabel: string;
+  clickModeNone: string;
+  clickModeDefault: string;
+  clickModeRipple: string;
+  effectRing: string;
+  effectDiffusion: string;
+  effectSpotlight: string;
+  effectSparkle: string;
+  effectFirework: string;
+  effectTarget: string;
+  cursorClickSoundLabel: string;
+  hideCursorIdleLabel: string;
+  cursorSpotlightLabel: string;
+  cursorSizeLabel: string;
+  cursorOpacityLabel: string;
+
+  // Export Modal
+  exportModalTitle: string;
+  exportResolutionLabel: string;
+  exportFpsLabel: string;
+  exportFormatLabel: string;
+  exportBrowserSupportWarning: string;
+  exportAudioMissingWarning: string;
+  startExportBtn: string;
+  cancelExportBtn: string;
+  exportingProgress: (pct: number) => string;
+  exportTimeRemaining: (secs: number) => string;
+  exportCompleteTitle: string;
+  downloadAgainBtn: string;
+  closeBtn: string;
+  exportFailedError: string;
+
+  // Saved Projects
+  savedProjectsTitle: string;
+  savedProjectsEmpty: string;
+  openProjectBtn: string;
+  deleteProjectBtn: string;
+  confirmDeleteBtn: string;
+  cancelDeleteBtn: string;
+  saveModalTitle: string;
+  projectNameLabel: string;
+  saveProjectBtn: string;
+  saveAsNewBtn: string;
+  projectSavedNotice: string;
+  projectLoadError: string;
+  zoomsCountLabel: (count: number) => string;
+
+  // Licensing & Trial Mode
+  activateFullBtn: string;
+  proBadge: string;
+  trialBadge: string;
+  licenseModalTitle: string;
+  licenseFeatureNotice: (feature: string) => string;
+  licenseInputLabel: string;
+  licensePlaceholder: string;
+  licenseActivateBtn: string;
+  licenseInvalidError: string;
+  licenseSuccessTitle: string;
+  licenseSuccessBody: string;
+  licenseActiveKeyLabel: string;
+  licenseOfflineNote: string;
+  proBenefits: string[];
+  trialRecordingLimitHint: string;
+  recordingLimitReachedNotice: string;
+  exportTrialLimitNotice: string;
+  exportWatermarkNote: string;
+  exportFullDurationFeature: string;
+}
+
+const ar: Translations = {
+  brandName: 'Zoomix Studio',
+  navSource: 'المشاريع والمصدر',
+  navSaveProject: 'حفظ المشروع',
+  navStyle: 'إعادة التنسيق',
+  langSwitch: 'English',
+  exportCta: 'تصدير الفيديو',
+
+  heroTitle: 'اصنع شروحات شاشة بحركة زوم سينمائية',
+  recordScreenBtn: 'تسجيل الشاشة',
+  uploadCardTitle: 'استيراد فيديو',
+  uploadDropLabel: 'اختر ملف فيديو أو اسحبه هنا',
+  loadSampleBtn: 'تجربة فيديو توضيحي جاهز',
+  generatingSample: 'جاري تجهيز الفيديو التوضيحي...',
+  dropHint: 'MP4 · WebM · MOV',
+
+  recorderTitle: 'إعدادات تسجيل الشاشة',
+  systemAudioLabel: 'تضمين صوت النظام أو التبويب',
+  micAudioLabel: 'تضمين صوت الميكروفون',
+  fpsLabel: 'معدل الإطارات',
+  recordingQualityLabel: 'جودة التسجيل',
+  qualityMediumLabel: 'متوسطة',
+  qualityGoodLabel: 'جيدة',
+  qualityExcellentLabel: 'ممتازة',
+  qualityMediumHint: '720p · حجم خفيف',
+  qualityGoodHint: '1080p · جودة متوازنة',
+  qualityExcellentHint: 'الدقة الأصلية الكاملة (طبق الأصل)',
+  startRecordingBtn: 'بدء التسجيل الآن',
+  stopRecordingBtn: 'إنهاء وتحرير الفيديو',
+  pauseRecordingBtn: 'إيقاف مؤقت',
+  resumeRecordingBtn: 'استئناف',
+  cancelBtn: 'إلغاء',
+  recordingLive: 'جاري التسجيل المباشر',
+  recordingPaused: 'التسجيل متوقف مؤقتاً',
+  countdownLabel: 'يبدأ التسجيل خلال',
+  browserNoScreenCapture:
+    'تعذر الوصول لواجهة تسجيل الشاشة هنا. يمكنك رفع فيديو من جهازك أو تجربة العرض الجاهز.',
+  systemAudioMissingNotice:
+    'لم يصل مسار صوت للنظام من نافذة المشاركة؛ تم التسجيل بدون صوت النظام.',
+  micDeniedNotice: 'تعذر الوصول إلى الميكروفون. تم المتابعة بدونه.',
+  screenDeniedNotice: 'تم إلغاء مشاركة الشاشة.',
+  iframeBlockedNotice:
+    'نافذة المعاينة تمنع تسجيل الشاشة. افتح التطبيق في تبويب مستقل أو ارفع فيديو من جهازك.',
+  openInNewTabBtn: 'فتح في تبويب مستقل',
+  fileDecodeError: 'تعذر تشغيل صيغة هذا الفيديو. يُنصح بملف MP4 أو WebM.',
+  capturePickerTitle: 'اختر النافذة أو الشاشة للتصوير',
+  captureFilterAll: 'الكل',
+  captureFilterWindows: 'النوافذ المفتوحة',
+  captureFilterScreens: 'الشاشات',
+  captureSourceScreenLabel: 'شاشة كاملة',
+  captureSourceWindowLabel: 'نافذة برنامج',
+  capturePickerEmpty: 'لم يتم العثور على نوافذ أو شاشات متاحة.',
+  captureRefreshBtn: 'تحديث القائمة',
+  includeWindowPopupsLabel: 'إظهار النوافذ المنبثقة (عند تصوير نافذة)',
+  includeWindowPopupsHint: 'التقاط القوائم والحوارات العائمة فوق النافذة',
+
+  playLabel: 'تشغيل',
+  pauseLabel: 'إيقاف',
+  addZoomHere: 'زوم',
+  pickFocusPoint: 'تحديد نقطة التركيز',
+  pickingFocusHint: 'انقر أو اسحب داخل الشاشة لتوجيه الزوم (Esc للإنهاء)',
+  traceCursorBtn: 'تتبع الماوس مباشرة',
+  tracingCursorHint: 'شغّل الفيديو أو اسحب/انقر فوق الشاشة لتسجيل مسار المؤشر (Esc للإنهاء)',
+  followCursorInZoomLabel: 'متابعة عدسة الزوم لحركة المؤشر',
+  clearCursorTrackBtn: 'مسح المسار',
+  cursorTrackPointsCount: (count) => `${count} نقطة مسجلة`,
+  speedLabel: 'السرعة',
+  mutePreview: 'كتم الصوت',
+  unmutePreview: 'تشغيل الصوت',
+  sourceMeta: (w, h, origin) => `${w} × ${h} · ${origin}`,
+  originRecorded: 'تسجيل شاشة',
+  originUploaded: 'ملف مرفوع',
+  originSample: 'مشروع تجريبي',
+
+  timelineTitle: 'الخط الزمني للزوم',
+  zoomTrackLabel: 'نقاط التكبير',
+  noZoomSegmentsHint: 'لا توجد نقاط زوم بعد. اضغط «زوم» لإضافة نقطة تكبير.',
+  segmentLabel: (index, scale) => `زوم ${index} · ${scale}x`,
+  deleteSegment: 'حذف',
+  duplicateSegment: 'تكرار',
+  autoGenerateZooms: 'توزيع زوم',
+  undoBtn: 'تراجع (Ctrl+Z)',
+  redoBtn: 'إعادة (Ctrl+Y)',
+
+  tabZoom: 'الزوم',
+  tabEffects: 'التأثيرات',
+  tabFrame: 'الإطار',
+  tabBackground: 'الخلفية',
+  tabCursor: 'المؤشر',
+
+  timelineZoomLabel: 'تكبير الخط الزمني',
+  splitClipBtn: 'قص المقطع',
+  splitClipDisabledHint: 'حرّك المؤشر داخل المقطع للقص',
+  deleteClipBtn: 'حذف المقطع المحدد',
+  clipTrackLabel: 'المقاطع',
+  addSpotlightBtn: 'إضاءة مسلّطة',
+  addBlurBtn: 'ضبابية',
+  spotlightTrackLabel: 'إضاءة مسلّطة',
+  blurTrackLabel: 'ضبابية',
+  spotlightSegmentLabel: (index) => `إضاءة مسلّطة ${index}`,
+  blurSegmentLabel: (index) => `ضبابية ${index}`,
+
+  noEffectSelectedTitle: 'اختر تأثيراً أو أضف إضاءة مسلّطة / ضبابية',
+  noEffectSelectedBody:
+    'استخدم أيقونة الإضاءة المسلّطة أو الضبابية فوق الخط الزمني، ثم حرّكه وغيّر شكله مباشرة بالماوس على الشاشة.',
+  effectShapeLabel: 'الشكل (قابل للتعديل بالماوس على الشاشة)',
+  shapeCircle: 'دائرة',
+  shapeSquare: 'مربع',
+  shapeRectangle: 'مستطيل',
+  blurTargetLabel: 'منطقة الضبابية',
+  blurTargetInside: 'داخل الشكل',
+  blurTargetOutside: 'خارج الشكل',
+  spotlightIntensityLabel: 'شدة التظليل المحيط',
+  blurIntensityLabel: 'قوة الضبابية',
+  effectFeatherLabel: 'نعومة الحواف',
+  effectRadiusLabel: 'استدارة الزوايا',
+  effectFadeLabel: 'مدة الظهور والاختفاء',
+  onCanvasDragHint: 'اسحب الشكل لتحريكه أو اسحب الحواف لتغيير حجمه بالماوس',
+
+  noSegmentSelectedTitle: 'اختر فترة زوم أو أضف واحدة',
+  noSegmentSelectedBody: 'انقر على كتلة زوم في الخط الزمني لتعديلها أو أضف نقطة جديدة.',
+  zoomScaleLabel: 'مستوى التكبير',
+  startTimeLabel: 'وقت البداية (ث)',
+  endTimeLabel: 'وقت النهاية (ث)',
+  transitionLabel: 'مدة الانتقال',
+  easingLabel: 'منحنى السلاسة',
+  easingCubic: 'تكعيبي ناعم (Smooth Cubic)',
+  easingExpo: 'سينمائي (Expo)',
+  easingSpring: 'مرن لطيف (Gentle Spring)',
+  easingLinear: 'خطي ثابت (Linear)',
+  focusPositionLabel: 'نقطة التركيز',
+  focusResetCenter: 'توسيط',
+  focusFollowingCursorHint: 'يتبع المؤشر (انقر لتثبيت نقطة)',
+  pickOnCanvasBtn: 'تحديد وسحب على الشاشة',
+  threeDMotionLabel: 'حركة ومنظور ثلاثي الأبعاد (3D)',
+  threeDResetFlat: 'إعادة مسطح',
+  threeDPresetFlat: 'مسطح (2D)',
+  threeDPresetDynamic: 'تفاعلي مع التركيز',
+  threeDPresetTiltLeft: 'إمالة لليسار',
+  threeDPresetTiltRight: 'إمالة لليمين',
+  threeDPresetTiltUp: 'منظور سفلي',
+  threeDPresetTiltDown: 'منظور علوي',
+  threeDPresetSweep: 'التفاف سينمائي',
+  threeDPresetCustom: 'مخصص',
+  threeDRotateXLabel: 'الميل العمودي (X)',
+  threeDRotateYLabel: 'الالتفاف الأفقي (Y)',
+  threeDRotateZLabel: 'تدوير الإطار (Z)',
+  threeDPerspectiveLabel: 'عمق البعد (3D)',
+  zoomCardScaleLabel: 'تكبير الإطار الحر (يتجاوز الحواف)',
+  zoomCardOffsetXLabel: 'تحريك أفقي (يمين / يسار)',
+  zoomCardOffsetYLabel: 'تحريك عمودي (فوق / تحت)',
+  zoomCardOffsetReset: 'توسيط',
+  whooshSoundLabel: 'صوت حركة الزوم (Whoosh)',
+  whooshNone: 'بدون',
+  whooshSoft: 'ناعم',
+  whooshCinematic: 'سينمائي',
+  whooshModern: 'تقني',
+  whooshVolumeLabel: 'مستوى الصوت',
+  whooshPreviewBtn: 'معاينة',
+  whooshApplyAllBtn: 'تطبيق على الكل',
+
+  aspectRatioLabel: 'أبعاد الإطار النهائي',
+  aspectAuto: 'تلقائي',
+  freeZoomSectionLabel: 'زوم الفيديو المستقل (يتجاوز الحواف)',
+  freeScaleLabel: 'التكبير الحر',
+  freeOffsetXLabel: 'إزاحة أفقية (X)',
+  freeOffsetYLabel: 'إزاحة عمودية (Y)',
+  freeFillBtn: 'ملء الإطار',
+  freeResetBtn: 'إعادة',
+  paddingLabel: 'الهوامش الخارجية',
+  radiusLabel: 'استدارة الزوايا',
+  shadowLabel: 'قوة الظل',
+  windowBarLabel: 'شريط نافذة علوي',
+  windowBarThemeDark: 'داكن',
+  windowBarThemeLight: 'فاتح',
+
+  bgTypeLabel: 'نوع الخلفية',
+  bgGradient: 'تدرج لوني',
+  bgSolid: 'لون ثابت',
+  bgImage: 'صورة خلفية',
+  solidColorLabel: 'اختر اللون',
+  uploadBgImage: 'رفع صورة خلفية',
+  removeBgImage: 'إزالة الصورة',
+  bgBlurLabel: 'ضبابية الخلفية',
+  bgDimLabel: 'تعتيم الخلفية',
+
+  cursorPanelTitle: 'شكل الماوس وتأثير النقر أثناء التسجيل',
+  cursorPreviewTestHint: 'حرّك وانقر هنا للمعاينة',
+  cursorSizeMultiplierLabel: 'حجم المؤشر',
+  cursorSizeReset: 'إعادة ضبط',
+  cursorStyleLabel: 'شكل المؤشر',
+  cursorCatClassic: 'كلاسيكي',
+  cursorCatModern: 'عصري',
+  cursorCatHand: 'يد',
+  cursorCatColored: 'دائري / النظام',
+  clickEffectLabel: 'تأثير النقر',
+  clickModeNone: 'بدون',
+  clickModeDefault: 'افتراضي',
+  clickModeRipple: 'تموّج',
+  effectRing: 'حلقة',
+  effectDiffusion: 'انتشار',
+  effectSpotlight: 'بقعة ضوء',
+  effectSparkle: 'وميض',
+  effectFirework: 'شرارات',
+  effectTarget: 'هدف',
+  cursorClickSoundLabel: 'صوت نقرة الماوس',
+  hideCursorIdleLabel: 'إخفاء المؤشر عند السكون',
+  cursorSpotlightLabel: 'هالة تمييز دائمة حول المؤشر',
+  cursorSizeLabel: 'حجم التأثير',
+  cursorOpacityLabel: 'الشفافية',
+
+  exportModalTitle: 'تصدير الفيديو النهائي',
+  exportResolutionLabel: 'دقة التصدير',
+  exportFpsLabel: 'معدل الإطارات',
+  exportFormatLabel: 'صيغة الترميز',
+  exportBrowserSupportWarning: 'ترميز MP4 غير متاح هنا؛ تم اختيار WebM تلقائياً.',
+  exportAudioMissingWarning: 'الفيديو بدون صوت؛ سيتم تصدير الصورة فقط.',
+  startExportBtn: 'بدء التصدير والتحميل',
+  cancelExportBtn: 'إلغاء التصدير',
+  exportingProgress: (pct) => `جاري تصيير الإطارات... ${pct}%`,
+  exportTimeRemaining: (secs) => `الوقت المتبقي تقريباً: ${secs} ثانية`,
+  exportCompleteTitle: 'تم تصدير الفيديو وتحميله بنجاح',
+  downloadAgainBtn: 'تحميل الملف مرة أخرى',
+  closeBtn: 'إغلاق',
+  exportFailedError: 'تعذر إكمال التصدير. جرّب صيغة WebM VP8 أو دقة 720p.',
+
+  savedProjectsTitle: 'المشاريع المحفوظة',
+  savedProjectsEmpty: 'لا توجد مشاريع محفوظة بعد.',
+  openProjectBtn: 'مواصلة العمل',
+  deleteProjectBtn: 'حذف',
+  confirmDeleteBtn: 'تأكيد الحذف',
+  cancelDeleteBtn: 'تراجع',
+  saveModalTitle: 'حفظ المشروع',
+  projectNameLabel: 'اسم المشروع',
+  saveProjectBtn: 'حفظ المشروع',
+  saveAsNewBtn: 'حفظ كنسخة جديدة',
+  projectSavedNotice: 'تم حفظ المشروع بنجاح.',
+  projectLoadError: 'تعذر استرجاع ملفات هذا المشروع.',
+  zoomsCountLabel: (count) => `${count} زوم`,
+
+  activateFullBtn: 'تفعيل النسخة الكاملة',
+  proBadge: 'Pro',
+  trialBadge: 'تجريبي',
+  licenseModalTitle: 'تفعيل Zoomix Studio Pro',
+  licenseFeatureNotice: (feature) =>
+    `ميزة (${feature}) متاحة في النسخة الكاملة فقط. أدخل مفتاح التفعيل لفتحها فوراً.`,
+  licenseInputLabel: 'مفتاح التفعيل (ZMX-XXXX-YY)',
+  licensePlaceholder: 'ZMX-XXXX-YY',
+  licenseActivateBtn: 'تفعيل الآن',
+  licenseInvalidError: 'مفتاح التفعيل غير صحيح. تأكد من الصيغة ZMX-XXXX-YY.',
+  licenseSuccessTitle: 'تم تفعيل النسخة الكاملة بنجاح',
+  licenseSuccessBody:
+    'تم فتح جميع الجودات العالية، 60 و 120 FPS، المدة غير المحدودة، وإزالة العلامة المائية.',
+  licenseActiveKeyLabel: 'المفتاح المفعّل',
+  licenseOfflineNote: 'التحقق محلي بالكامل بدون إنترنت ويُحفظ التفعيل على جهازك للأبد.',
+  proBenefits: [
+    'تصدير بدون علامة مائية نهائياً',
+    'مدة تسجيل وتصدير مفتوحة بدون حد 60 ثانية',
+    'جودة عالية (جيد / ممتاز · 1080p / 4K)',
+    'معدلات إطارات فائقة السلاسة (60 و 120 FPS)',
+  ],
+  trialRecordingLimitHint: 'الوضع المجاني: الحد الأقصى للتسجيل دقيقة واحدة (01:00)',
+  recordingLimitReachedNotice:
+    'تم إيقاف التسجيل عند 60 ثانية (الحد الأقصى في الوضع المجاني). فعّل النسخة الكاملة للتسجيل المفتوح.',
+  exportTrialLimitNotice:
+    'الوضع المجاني يصدّر أول 60 ثانية فقط من الفيديو. فعّل النسخة الكاملة للتصدير الكامل.',
+  exportWatermarkNote: 'الوضع المجاني يضيف علامة مائية خفيفة «Zoomix Studio» في زاوية الفيديو.',
+  exportFullDurationFeature: 'تصدير المدة الكاملة بدون علامة مائية',
+};
+
+const en: Translations = {
+  brandName: 'Zoomix Studio',
+  navSource: 'Projects & Source',
+  navSaveProject: 'Save Project',
+  navStyle: 'Reset Style',
+  langSwitch: 'العربية',
+  exportCta: 'Export Video',
+
+  heroTitle: 'Create Screen Tutorials with Smooth Studio Zoom',
+  recordScreenBtn: 'Record Screen',
+  uploadCardTitle: 'Import Video',
+  uploadDropLabel: 'Choose or drag a video file here',
+  loadSampleBtn: 'Load Interactive Sample',
+  generatingSample: 'Preparing sample walkthrough...',
+  dropHint: 'MP4 · WebM · MOV',
+
+  recorderTitle: 'Screen Capture Setup',
+  systemAudioLabel: 'Include system or tab audio',
+  micAudioLabel: 'Include microphone audio',
+  fpsLabel: 'Frame rate',
+  recordingQualityLabel: 'Recording quality',
+  qualityMediumLabel: 'Medium',
+  qualityGoodLabel: 'Good',
+  qualityExcellentLabel: 'Excellent',
+  qualityMediumHint: '720p · Compact file size',
+  qualityGoodHint: '1080p · Balanced clarity',
+  qualityExcellentHint: 'Native original resolution',
+  startRecordingBtn: 'Start Recording',
+  stopRecordingBtn: 'Finish & Edit',
+  pauseRecordingBtn: 'Pause',
+  resumeRecordingBtn: 'Resume',
+  cancelBtn: 'Cancel',
+  recordingLive: 'Recording live',
+  recordingPaused: 'Recording paused',
+  countdownLabel: 'Starting in',
+  browserNoScreenCapture:
+    'Screen capture is unavailable in this environment. Upload a local video or load the sample.',
+  systemAudioMissingNotice:
+    'System audio track was not shared; recording continued without system audio.',
+  micDeniedNotice: 'Microphone access was denied. Continuing without mic audio.',
+  screenDeniedNotice: 'Screen sharing was cancelled.',
+  iframeBlockedNotice:
+    'Embedded preview blocks screen capture. Open in a standalone tab or upload a video.',
+  openInNewTabBtn: 'Open in New Tab',
+  fileDecodeError: 'Could not decode this video format. Try MP4 or WebM.',
+  capturePickerTitle: 'Choose Window or Screen to Record',
+  captureFilterAll: 'All',
+  captureFilterWindows: 'App Windows',
+  captureFilterScreens: 'Screens',
+  captureSourceScreenLabel: 'Full Screen',
+  captureSourceWindowLabel: 'App Window',
+  capturePickerEmpty: 'No screens or application windows detected.',
+  captureRefreshBtn: 'Refresh',
+  includeWindowPopupsLabel: 'Show popups & menus (Window mode)',
+  includeWindowPopupsHint: 'Capture floating menus & dialogs over the window',
+
+  playLabel: 'Play',
+  pauseLabel: 'Pause',
+  addZoomHere: 'Zoom',
+  pickFocusPoint: 'Pick Focus Point',
+  pickingFocusHint: 'Click or drag on the preview to aim zoom (Esc to exit)',
+  traceCursorBtn: 'Trace Cursor Live',
+  tracingCursorHint: 'Play or click/drag to record cursor path (Esc to exit)',
+  followCursorInZoomLabel: 'Zoom lens follows cursor track',
+  clearCursorTrackBtn: 'Clear Track',
+  cursorTrackPointsCount: (count) => `${count} tracked points`,
+  speedLabel: 'Speed',
+  mutePreview: 'Mute',
+  unmutePreview: 'Unmute',
+  sourceMeta: (w, h, origin) => `${w} × ${h} · ${origin}`,
+  originRecorded: 'Screen Recording',
+  originUploaded: 'Uploaded Video',
+  originSample: 'Sample Walkthrough',
+
+  timelineTitle: 'Zoom Timeline',
+  zoomTrackLabel: 'Zoom Keyframes',
+  noZoomSegmentsHint: 'No zoom segments yet. Click "Zoom" to add one.',
+  segmentLabel: (index, scale) => `Zoom ${index} · ${scale}x`,
+  deleteSegment: 'Delete',
+  duplicateSegment: 'Duplicate',
+  autoGenerateZooms: 'Auto-Zoom',
+  undoBtn: 'Undo (Ctrl+Z)',
+  redoBtn: 'Redo (Ctrl+Y)',
+
+  tabZoom: 'Zoom',
+  tabEffects: 'Effects',
+  tabFrame: 'Frame',
+  tabBackground: 'Bg',
+  tabCursor: 'Cursor',
+
+  timelineZoomLabel: 'Timeline Zoom',
+  splitClipBtn: 'Split',
+  splitClipDisabledHint: 'Move playhead inside clip to split',
+  deleteClipBtn: 'Delete Selected Clip',
+  clipTrackLabel: 'Clips',
+  addSpotlightBtn: 'Spotlight',
+  addBlurBtn: 'Blur',
+  spotlightTrackLabel: 'Spotlight',
+  blurTrackLabel: 'Blur',
+  spotlightSegmentLabel: (index) => `Spotlight ${index}`,
+  blurSegmentLabel: (index) => `Blur ${index}`,
+
+  noEffectSelectedTitle: 'Select or add Spotlight / Blur',
+  noEffectSelectedBody:
+    'Click the Spotlight or Blur icon above the timeline, then drag and resize it directly on the screen with your mouse.',
+  effectShapeLabel: 'Shape (Draggable & Resizable on Screen)',
+  shapeCircle: 'Circle',
+  shapeSquare: 'Square',
+  shapeRectangle: 'Rectangle',
+  blurTargetLabel: 'Blur Area',
+  blurTargetInside: 'Inside Shape',
+  blurTargetOutside: 'Outside Shape',
+  spotlightIntensityLabel: 'Surround Dimming',
+  blurIntensityLabel: 'Blur Strength',
+  effectFeatherLabel: 'Edge Softness',
+  effectRadiusLabel: 'Corner Radius',
+  effectFadeLabel: 'Fade Duration',
+  onCanvasDragHint: 'Drag shape to move or drag handles to resize with mouse',
+
+  noSegmentSelectedTitle: 'Select or add a zoom segment',
+  noSegmentSelectedBody: 'Click a zoom block on the timeline to edit it, or add a new one.',
+  zoomScaleLabel: 'Zoom Magnification',
+  startTimeLabel: 'Start Time (s)',
+  endTimeLabel: 'End Time (s)',
+  transitionLabel: 'Transition Duration',
+  easingLabel: 'Easing Curve',
+  easingCubic: 'Smooth Cubic',
+  easingExpo: 'Cinematic Expo',
+  easingSpring: 'Gentle Spring',
+  easingLinear: 'Constant Linear',
+  focusPositionLabel: 'Focus Target',
+  focusResetCenter: 'Center',
+  focusFollowingCursorHint: 'Following cursor (click to pin point)',
+  pickOnCanvasBtn: 'Click & Drag on Preview',
+  threeDMotionLabel: '3D Perspective Motion',
+  threeDResetFlat: 'Flat 2D',
+  threeDPresetFlat: 'Flat (2D)',
+  threeDPresetDynamic: 'Focus Reactive',
+  threeDPresetTiltLeft: 'Tilt Left',
+  threeDPresetTiltRight: 'Tilt Right',
+  threeDPresetTiltUp: 'Tilt Up',
+  threeDPresetTiltDown: 'Tilt Down',
+  threeDPresetSweep: 'Cinematic Sweep',
+  threeDPresetCustom: 'Custom',
+  threeDRotateXLabel: 'Vertical Pitch (X)',
+  threeDRotateYLabel: 'Horizontal Yaw (Y)',
+  threeDRotateZLabel: 'Frame Roll (Z)',
+  threeDPerspectiveLabel: '3D Depth',
+  zoomCardScaleLabel: 'Free Card Scale (Edge Overflow)',
+  zoomCardOffsetXLabel: 'Move Left / Right',
+  zoomCardOffsetYLabel: 'Move Up / Down',
+  zoomCardOffsetReset: 'Center',
+  whooshSoundLabel: 'Zoom Whoosh Sound',
+  whooshNone: 'None',
+  whooshSoft: 'Soft',
+  whooshCinematic: 'Cinematic',
+  whooshModern: 'Modern',
+  whooshVolumeLabel: 'Volume',
+  whooshPreviewBtn: 'Preview',
+  whooshApplyAllBtn: 'Apply to all',
+
+  aspectRatioLabel: 'Output Aspect Ratio',
+  aspectAuto: 'Auto',
+  freeZoomSectionLabel: 'Independent Video Zoom (Overflow)',
+  freeScaleLabel: 'Free Scale',
+  freeOffsetXLabel: 'Pan X',
+  freeOffsetYLabel: 'Pan Y',
+  freeFillBtn: 'Fill Frame',
+  freeResetBtn: 'Reset',
+  paddingLabel: 'Outer Margin',
+  radiusLabel: 'Corner Radius',
+  shadowLabel: 'Shadow Depth',
+  windowBarLabel: 'Window Header Bar',
+  windowBarThemeDark: 'Dark',
+  windowBarThemeLight: 'Light',
+
+  bgTypeLabel: 'Background Style',
+  bgGradient: 'Gradient',
+  bgSolid: 'Solid Color',
+  bgImage: 'Custom Image',
+  solidColorLabel: 'Pick Color',
+  uploadBgImage: 'Upload Background Image',
+  removeBgImage: 'Remove Image',
+  bgBlurLabel: 'Background Blur',
+  bgDimLabel: 'Dim Overlay',
+
+  cursorPanelTitle: 'Cursor & Click Effects During Capture',
+  cursorPreviewTestHint: 'Move & click here to preview',
+  cursorSizeMultiplierLabel: 'Cursor Size',
+  cursorSizeReset: 'Reset',
+  cursorStyleLabel: 'Cursor Style',
+  cursorCatClassic: 'Classic',
+  cursorCatModern: 'Modern',
+  cursorCatHand: 'Pointer',
+  cursorCatColored: 'Dot / OS',
+  clickEffectLabel: 'Click Effect',
+  clickModeNone: 'None',
+  clickModeDefault: 'Default',
+  clickModeRipple: 'Ripple',
+  effectRing: 'Ring',
+  effectDiffusion: 'Diffusion',
+  effectSpotlight: 'Spotlight',
+  effectSparkle: 'Sparkle',
+  effectFirework: 'Firework',
+  effectTarget: 'Target',
+  cursorClickSoundLabel: 'Cursor Click Sound',
+  hideCursorIdleLabel: 'Hide Cursor When Idle',
+  cursorSpotlightLabel: 'Persistent halo around cursor',
+  cursorSizeLabel: 'Size',
+  cursorOpacityLabel: 'Opacity',
+
+  exportModalTitle: 'Export Final Video',
+  exportResolutionLabel: 'Export Resolution',
+  exportFpsLabel: 'Frame Rate',
+  exportFormatLabel: 'Container & Codec',
+  exportBrowserSupportWarning: 'Direct MP4 is unavailable in this browser; WebM selected.',
+  exportAudioMissingWarning: 'No audio track; exporting video only.',
+  startExportBtn: 'Start Export & Download',
+  cancelExportBtn: 'Cancel Export',
+  exportingProgress: (pct) => `Rendering frames... ${pct}%`,
+  exportTimeRemaining: (secs) => `Estimated remaining: ${secs}s`,
+  exportCompleteTitle: 'Video exported and downloaded',
+  downloadAgainBtn: 'Download Again',
+  closeBtn: 'Close',
+  exportFailedError: 'Export failed. Try WebM VP8 or 720p resolution.',
+
+  savedProjectsTitle: 'Saved Projects',
+  savedProjectsEmpty: 'No saved projects yet.',
+  openProjectBtn: 'Resume Editing',
+  deleteProjectBtn: 'Delete',
+  confirmDeleteBtn: 'Confirm',
+  cancelDeleteBtn: 'Cancel',
+  saveModalTitle: 'Save Project',
+  projectNameLabel: 'Project Name',
+  saveProjectBtn: 'Save Project',
+  saveAsNewBtn: 'Save as New Copy',
+  projectSavedNotice: 'Project saved.',
+  projectLoadError: 'Failed to load project media.',
+  zoomsCountLabel: (count) => `${count} zooms`,
+
+  activateFullBtn: 'Activate Full Version',
+  proBadge: 'Pro',
+  trialBadge: 'Trial',
+  licenseModalTitle: 'Activate Zoomix Studio Pro',
+  licenseFeatureNotice: (feature) =>
+    `(${feature}) is available in the Full Pro Version. Enter your license key to unlock it immediately.`,
+  licenseInputLabel: 'License Key (ZMX-XXXX-YY)',
+  licensePlaceholder: 'ZMX-XXXX-YY',
+  licenseActivateBtn: 'Activate Now',
+  licenseInvalidError: 'Invalid license key. Check the ZMX-XXXX-YY format.',
+  licenseSuccessTitle: 'Full Pro Version Activated',
+  licenseSuccessBody:
+    'All high resolutions, 60 & 120 FPS, unlimited duration, and watermark-free exports are now unlocked.',
+  licenseActiveKeyLabel: 'Activated Key',
+  licenseOfflineNote: 'Verified 100% offline and saved permanently on your computer.',
+  proBenefits: [
+    'Watermark-free video exports',
+    'Unlimited recording & export length (no 60s cap)',
+    'High quality (Good / Excellent · 1080p / 4K)',
+    'Ultra-smooth 60 & 120 FPS frame rates',
+  ],
+  trialRecordingLimitHint: 'Free trial limit: 1 minute max (01:00)',
+  recordingLimitReachedNotice:
+    'Recording stopped at 60 seconds (Free trial limit). Activate Full Version for unlimited recording.',
+  exportTrialLimitNotice:
+    'Free trial exports up to 60 seconds. Activate Full Version to export the full duration.',
+  exportWatermarkNote: 'Free trial adds a subtle "Zoomix Studio" corner watermark on export.',
+  exportFullDurationFeature: 'Full-length export without watermark',
+};
+
+export const translations: Record<Language, Translations> = { ar, en };

@@ -1,0 +1,40 @@
+{
+  "name": "zoomix-studio-desktop",
+  "version": "1.0.0",
+  "description": "Zoomix Studio Desktop Application",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.zoomixstudio.app",
+    "productName": "Zoomix Studio",
+    "directories": {
+      "output": "dist-exe"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "overlay.html",
+      "overlay-preload.cjs",
+      {
+        "from": "../dist",
+        "to": "dist"
+      }
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "icon": "../public/pwa-512x512.png",
+      "signAndEditExecutable": false
+    }
+  }
+}

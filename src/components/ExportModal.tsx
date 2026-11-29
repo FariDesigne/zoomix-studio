@@ -1,0 +1,315 @@
+import React, { useEffect, useState } from 'react';
+import { X, Download, CheckCircle2, AlertTriangle, Lock, KeyRound } from 'lucide-react';
+import { Translations } from '../i18n/translations';
+import { ExportConfig } from '../hooks/useVideoExporter';
+import { ExportCodecOption, FrameConfig, VideoSource } from '../types/studio';
+import { getOutputDimensions } from '../utils/presets';
+
+interface ExportModalProps {
+  t: Translations;
+  isPro: boolean;
+  source: VideoSource;
+  editedDuration?: number;
+  frame: FrameConfig;
+  codecOptions: ExportCodecOption[];
+  isExporting: boolean;
+  progress: number;
+  remainingSeconds: number;
+  exportedUrl: string | null;
+  exportedFilename: string;
+  exportError: string | null;
+  onStartExport: (config: ExportConfig) => void;
+  onCancelExport: () => void;
+  onDownloadAgain: () => void;
+  onRequirePro: (featureLabel: string) => void;
+  onClose: () => void;
+}
+
+export const ExportModal: React.FC<ExportModalProps> = ({
+  t,
+  isPro,
+  source,
+  editedDuration,
+  frame,
+  codecOptions,
+  isExporting,
+  progress,
+  remainingSeconds,
+  exportedUrl,
+  exportedFilename,
+  exportError,
+  onStartExport,
+  onCancelExport,
+  onDownloadAgain,
+  onRequirePro,
+  onClose,
+}) => {
+  const defaultCodec = codecOptions.find((c) => c.supported)?.id || 'webm-vp8';
+  const [resolution, setResolution] = useState<'720p' | '1080p' | 'source'>(
+    isPro ? '1080p' : '720p'
+  );
+  const [fps, setFps] = useState<30 | 60 | 120>(30);
+  const [codecId, setCodecId] = useState<string>(defaultCodec);
+
+  useEffect(() => {
+    if (!isPro) {
+      setResolution('720p');
+      setFps(30);
+    }
+  }, [isPro]);
+
+  const mp4Option = codecOptions.find((c) => c.extension === 'mp4');
+  const mp4Unsupported = Boolean(mp4Option && !mp4Option.supported);
+  const effectiveResolution = isPro ? resolution : '720p';
+  const effectiveFps = isPro ? fps : 30;
+  const outDims = getOutputDimensions(
+    frame.aspectRatio,
+    source.width,
+    source.height,
+    effectiveResolution
+  );
+  const effectiveDur = editedDuration ?? source.duration;
+  const isDurationTrimmed = !isPro && effectiveDur > 60;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+      <div className="w-full max-w-lg bg-[#12151E] border border-[#252B3B] rounded-xl p-6 space-y-5 shadow-2xl">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-lg font-bold text-[#F1F3F8]">{t.exportModalTitle}</h2>
+          {!isExporting && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.closeBtn}
+              className="p-1.5 text-[#98A2B8] hover:text-[#F1F3F8] rounded-lg hover:bg-[#1B202C] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Active Exporting State */}
+        {isExporting ? (
+          <div className="py-5 space-y-4">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[#F1F3F8]">{t.exportingProgress(progress)}</span>
+              <span className="font-mono-tabular text-[#98A2B8]">
+                {t.exportTimeRemaining(remainingSeconds)}
+              </span>
+            </div>
+
+            <div className="h-2.5 w-full bg-[#0B0D12] border border-[#222733] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#4F6EF7] transition-all duration-150"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={onCancelExport}
+                className="px-4 py-2 text-xs font-medium text-[#CBD5E1] bg-[#1B202C] hover:bg-[#252B3B] rounded-lg transition-colors cursor-pointer"
+              >
+                {t.cancelExportBtn}
+              </button>
+            </div>
+          </div>
+        ) : exportedUrl ? (
+          <div className="py-4 space-y-5">
+            <div className="flex items-center gap-3 p-4 rounded-lg bg-[#16A34A]/10 border border-[#16A34A]/30">
+              <CheckCircle2 className="w-5 h-5 text-[#4ADE80] shrink-0" />
+              <div>
+                <p className="text-sm font-semibold text-[#F1F3F8]">{t.exportCompleteTitle}</p>
+                <p className="text-xs font-mono-tabular text-[#98A2B8] mt-0.5">
+                  {exportedFilename} · {outDims.width} × {outDims.height}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-medium text-[#98A2B8] hover:text-[#F1F3F8] cursor-pointer"
+              >
+                {t.closeBtn}
+              </button>
+              <button
+                type="button"
+                onClick={onDownloadAgain}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t.downloadAgainBtn}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Resolution */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#CBD5E1]">{t.exportResolutionLabel}</span>
+                <span className="font-mono-tabular text-[#98A2B8]">
+                  {outDims.width} × {outDims.height}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#0B0D12] border border-[#222733] rounded-lg">
+                {(
+                  [
+                    { id: '720p', label: '720p HD' },
+                    { id: '1080p', label: '1080p FHD' },
+                    { id: 'source', label: 'Source / 4K' },
+                  ] as const
+                ).map((res) => {
+                  const isLocked = !isPro && res.id !== '720p';
+                  return (
+                    <button
+                      key={res.id}
+                      type="button"
+                      onClick={() => {
+                        if (isLocked) {
+                          onRequirePro(`${t.exportResolutionLabel}: ${res.label}`);
+                        } else {
+                          setResolution(res.id);
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 text-xs font-mono-tabular rounded-md transition-colors cursor-pointer ${
+                        !isLocked && effectiveResolution === res.id
+                          ? 'bg-[#1B202C] text-[#F1F3F8] font-semibold'
+                          : isLocked
+                          ? 'text-[#98A2B8] hover:text-[#FDE68A] hover:bg-[#161B26]'
+                          : 'text-[#7E889F] hover:text-[#CBD5E1]'
+                      }`}
+                    >
+                      {isLocked && <Lock className="w-3 h-3 text-[#FBBF24] shrink-0" />}
+                      <span className="truncate">{res.label}</span>
+                      {isLocked && (
+                        <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30 shrink-0">
+                          {t.proBadge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Frame Rate & Format */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-[#CBD5E1]">{t.exportFpsLabel}</span>
+                <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0D12] border border-[#222733] rounded-lg">
+                  {([30, 60, 120] as const).map((val) => {
+                    const isLocked = !isPro && val !== 30;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => {
+                          if (isLocked) {
+                            onRequirePro(`${t.exportFpsLabel}: ${val} fps`);
+                          } else {
+                            setFps(val);
+                          }
+                        }}
+                        className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          !isLocked && effectiveFps === val
+                            ? 'bg-[#1B202C] text-[#F1F3F8] font-semibold'
+                            : isLocked
+                            ? 'text-[#98A2B8] hover:text-[#FDE68A] hover:bg-[#161B26]'
+                            : 'text-[#7E889F] hover:text-[#CBD5E1]'
+                        }`}
+                      >
+                        {isLocked && <Lock className="w-2.5 h-2.5 text-[#FBBF24] shrink-0" />}
+                        <span>{val}</span>
+                        {isLocked && (
+                          <span className="text-[8px] font-bold px-0.5 rounded bg-[#F59E0B]/15 text-[#FBBF24]">
+                            {t.proBadge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label className="space-y-1.5">
+                <span className="block text-xs font-medium text-[#CBD5E1]">
+                  {t.exportFormatLabel}
+                </span>
+                <select
+                  value={codecId}
+                  onChange={(e) => setCodecId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-[#0B0D12] border border-[#222733] rounded-lg text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
+                >
+                  {codecOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id} disabled={!opt.supported}>
+                      {opt.label} {!opt.supported ? '(Unsupported)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {/* Free Trial Notices */}
+            {!isPro && (
+              <div className="p-3 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/30 space-y-2 text-xs text-[#FDE68A]">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1 leading-relaxed">
+                    <p>{t.exportWatermarkNote}</p>
+                    {isDurationTrimmed && <p className="font-medium">{t.exportTrialLimitNotice}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRequirePro(t.exportFullDurationFeature)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 border border-[#F59E0B]/40 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    <span>{t.activateFullBtn}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Browser compatibility notices */}
+            {mp4Unsupported && (
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-[#D97706]/10 border border-[#D97706]/30 text-xs text-[#FCD34D] leading-relaxed">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{t.exportBrowserSupportWarning}</span>
+              </div>
+            )}
+
+            {!source.hasAudio && (
+              <p className="text-xs text-[#7E889F]">{t.exportAudioMissingWarning}</p>
+            )}
+
+            {exportError && (
+              <div className="p-3 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/30 text-xs text-[#FCA5A5]">
+                {t.exportFailedError}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-[#1E2330] flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  onStartExport({
+                    resolution: effectiveResolution,
+                    fps: effectiveFps,
+                    codecId,
+                  })
+                }
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t.startExportBtn}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
