@@ -60,7 +60,7 @@ jobs:
     prerelease: false
     args: ${{ matrix.args }}
     tauriScript: npx tauri
-      - name: Upload desktop installers as Workflow Artifacts
+- name: Upload desktop installers as Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: zoomix-studio-${{ matrix.target-label }}
