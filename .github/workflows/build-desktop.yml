@@ -75,3 +75,4 @@ jobs:
             src-tauri/target/**/release/bundle/dmg/*.dmg
           if-no-files-found: warn
           retention-days: 30
+
