@@ -136,8 +136,8 @@ export function computeCameraStateAtTime(
   const tracked = sampleCursorTrack(cursorTime ?? time, cursorTrack);
 
   let scale = 1;
-  let focusX = tracked.hasTrack ? tracked.x : 0.5;
-  let focusY = tracked.hasTrack ? tracked.y : 0.5;
+  let focusX = 0.5;
+  let focusY = 0.5;
   let activeSegment: ZoomSegment | null = null;
   let zoomBlend = 0;
   let rippleProgress = tracked.rippleProgress;

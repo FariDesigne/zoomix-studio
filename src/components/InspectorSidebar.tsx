@@ -15,6 +15,8 @@ import {
   Circle,
   Square,
   RectangleHorizontal,
+  Play,
+  Square as StopIcon,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import {
@@ -34,8 +36,7 @@ import {
 } from '../types/studio';
 import { CursorStudioPanel } from './CursorStudioPanel';
 import { ZOOM_3D_PRESET_DEFAULTS } from '../utils/easing';
-import { computeCardLayout } from '../utils/canvasRenderer';
-import { GRADIENT_PRESETS, SOLID_COLOR_SWATCHES, getOutputDimensions } from '../utils/presets';
+import { GRADIENT_PRESETS, SOLID_COLOR_SWATCHES } from '../utils/presets';
 import { playWhooshSoundEffect } from '../utils/whooshSound';
 
 interface InspectorSidebarProps {
@@ -66,6 +67,7 @@ interface InspectorSidebarProps {
   onUpdateCursor: (patch: Partial<CursorConfig>) => void;
   cursorTrackCount: number;
   isTracingCursor: boolean;
+  onStartAutoTraceCursor: (speed?: number) => void;
   onToggleTraceCursor: () => void;
   onClearCursorTrack: () => void;
   selectedOverlay: OverlayEffectSegment | null;
@@ -170,6 +172,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   onUpdateCursor,
   cursorTrackCount,
   isTracingCursor,
+  onStartAutoTraceCursor,
   onToggleTraceCursor,
   onClearCursorTrack,
   selectedOverlay,
@@ -1288,9 +1291,9 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
               </div>
             </div>
 
-            {/* Independent Free Video Zoom & Pan (Overflow) */}
+            {/* Video Zoom & Pan strictly inside Frame */}
             {(() => {
-              const freeScale = frame.freeScale ?? 1;
+              const freeScale = Math.max(0.3, Math.min(4.0, frame.freeScale ?? 1));
               const freeOffsetX = frame.freeOffsetX ?? 0;
               const freeOffsetY = frame.freeOffsetY ?? 0;
               const hasModifiedFreeZoom =
@@ -1298,41 +1301,16 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 Math.abs(freeOffsetX) > 0.005 ||
                 Math.abs(freeOffsetY) > 0.005;
 
-              const handleFillFrame = () => {
-                const dims = getOutputDimensions(
-                  frame.aspectRatio,
-                  sourceWidth,
-                  sourceHeight,
-                  '1080p'
-                );
-                const baseLayout = computeCardLayout(
-                  dims.width,
-                  dims.height,
-                  sourceWidth,
-                  sourceHeight,
-                  { ...frame, freeScale: 1, freeOffsetX: 0, freeOffsetY: 0 },
-                  1,
-                  0.5,
-                  0.5,
-                  1
-                );
-                const fillScale = Math.min(
-                  4.5,
-                  Math.max(
-                    1,
-                    Number(
-                      Math.max(
-                        dims.width / Math.max(1, baseLayout.videoW),
-                        dims.height / Math.max(1, baseLayout.videoH)
-                      ).toFixed(2)
-                    )
-                  )
-                );
-                onUpdateFrame({
-                  freeScale: fillScale,
-                  freeOffsetX: 0,
-                  freeOffsetY: 0,
-                });
+              const scaleSliderPos =
+                freeScale >= 1
+                  ? Math.round(Math.min(300, (freeScale - 1) * 100))
+                  : Math.round(Math.max(-300, ((freeScale - 1) / 0.7) * 300));
+
+              const sliderToFreeScale = (pos: number): number => {
+                if (pos >= 0) {
+                  return Number((1 + pos * 0.01).toFixed(2));
+                }
+                return Number(Math.max(0.3, 1 + (pos / 300) * 0.7).toFixed(2));
               };
 
               return (
@@ -1341,30 +1319,21 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <span className="text-xs font-medium text-[#CBD5E1]">
                       {t.freeZoomSectionLabel}
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    {hasModifiedFreeZoom && (
                       <button
                         type="button"
-                        onClick={handleFillFrame}
-                        className="px-2 py-0.5 text-[11px] font-medium text-[#F1F3F8] bg-[#161B26] hover:bg-[#1E2534] border border-[#252B3B] rounded transition-colors cursor-pointer"
+                        onClick={() =>
+                          onUpdateFrame({
+                            freeScale: 1,
+                            freeOffsetX: 0,
+                            freeOffsetY: 0,
+                          })
+                        }
+                        className="text-[11px] text-[#7E889F] hover:text-[#F1F3F8] transition-colors cursor-pointer"
                       >
-                        {t.freeFillBtn}
+                        {t.freeResetBtn}
                       </button>
-                      {hasModifiedFreeZoom && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateFrame({
-                              freeScale: 1,
-                              freeOffsetX: 0,
-                              freeOffsetY: 0,
-                            })
-                          }
-                          className="text-[11px] text-[#7E889F] hover:text-[#F1F3F8] transition-colors cursor-pointer"
-                        >
-                          {t.freeResetBtn}
-                        </button>
-                      )}
-                    </div>
+                    )}
                   </div>
 
                   <div className="space-y-2">
@@ -1374,18 +1343,23 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         {freeScale.toFixed(2)}×
                       </span>
                     </div>
-                    <input
-                      type="range"
-                      min={0.5}
-                      max={4.5}
-                      step={0.05}
-                      dir="ltr"
-                      value={freeScale}
-                      onChange={(e) =>
-                        onUpdateFrame({ freeScale: parseFloat(e.target.value) })
-                      }
-                      className="studio-slider w-full"
-                    />
+                    <div className="relative flex items-center">
+                      <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-0.5 h-2.5 bg-[#475569]/70 rounded-full" />
+                      <input
+                        type="range"
+                        min={-300}
+                        max={300}
+                        step={1}
+                        dir="ltr"
+                        value={scaleSliderPos}
+                        onChange={(e) =>
+                          onUpdateFrame({
+                            freeScale: sliderToFreeScale(parseInt(e.target.value, 10)),
+                          })
+                        }
+                        className="studio-slider w-full relative z-10"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -1400,7 +1374,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         type="range"
                         min={-1}
                         max={1}
-                        step={0.02}
+                        step={0.01}
                         dir="ltr"
                         value={freeOffsetX}
                         onChange={(e) =>
@@ -1421,7 +1395,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         type="range"
                         min={-1}
                         max={1}
-                        step={0.02}
+                        step={0.01}
                         dir="ltr"
                         value={freeOffsetY}
                         onChange={(e) =>
@@ -1726,31 +1700,78 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             <CursorStudioPanel t={t} cursor={cursor} onUpdateCursor={onUpdateCursor} />
 
             <div className="pt-4 border-t border-[#1D2230] space-y-2.5">
-              <div className="flex items-center justify-between text-xs text-[#98A2B8]">
-                <span className="font-mono-tabular">{t.cursorTrackPointsCount(cursorTrackCount)}</span>
-                {cursorTrackCount > 0 && (
+              {cursorTrackCount > 0 && !isTracingCursor ? (
+                <div className="rounded-lg bg-[#0B0D12] border border-[#1E2433] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono-tabular text-[#A7F3D0]">
+                      {t.cursorTrackPointsCount(cursorTrackCount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onClearCursorTrack}
+                      className="text-[11px] text-[#FCA5A5] hover:underline cursor-pointer"
+                    >
+                      {t.clearCursorTrackBtn}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-[#8E98B0] leading-relaxed">
+                    {t.cursorAutoTrackedSummary(cursorTrackCount)}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {isTracingCursor ? (
+                    <button
+                      type="button"
+                      onClick={() => onStartAutoTraceCursor()}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold rounded-lg bg-[#E5484D] hover:bg-[#D1383D] text-white transition-colors cursor-pointer"
+                    >
+                      <StopIcon className="w-3.5 h-3.5 fill-current" />
+                      <span>{t.cursorAutoTraceStopBtn}</span>
+                    </button>
+                  ) : (
+                    <div className="grid grid-cols-5 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onStartAutoTraceCursor(1)}
+                        className="col-span-3 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-semibold rounded-lg bg-[#4F6EF7] hover:bg-[#3F5EE6] text-white transition-colors cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span className="truncate">{t.cursorAutoTraceBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onStartAutoTraceCursor(0.5)}
+                        className="col-span-2 inline-flex items-center justify-center gap-1 py-2 px-2 text-[11px] font-medium rounded-lg bg-[#161B26] hover:bg-[#1E2534] text-[#E2E8F0] border border-[#262E40] transition-colors cursor-pointer"
+                      >
+                        <span className="truncate">{t.cursorAutoTraceSlowBtn}</span>
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
-                    onClick={onClearCursorTrack}
-                    className="text-[11px] text-[#FCA5A5] hover:underline cursor-pointer"
+                    onClick={onToggleTraceCursor}
+                    className={`w-full inline-flex items-center justify-center gap-2 py-1.5 px-3 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer ${
+                      isTracingCursor
+                        ? 'bg-[#17213A] text-[#93C5FD] border-[#4F6EF7]/60'
+                        : 'bg-[#12151E] hover:bg-[#181D29] text-[#98A2B8] hover:text-[#E2E8F0] border-[#222733]'
+                    }`}
                   >
-                    {t.clearCursorTrackBtn}
+                    <MousePointerClick className="w-3.5 h-3.5" />
+                    <span>{t.cursorManualTraceBtn}</span>
                   </button>
-                )}
-              </div>
 
-              <button
-                type="button"
-                onClick={onToggleTraceCursor}
-                className={`w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                  isTracingCursor
-                    ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
-                    : 'bg-[#161B26] hover:bg-[#1E2534] text-[#E2E8F0] border-[#262E40]'
-                }`}
-              >
-                <MousePointerClick className="w-3.5 h-3.5" />
-                <span>{t.traceCursorBtn}</span>
-              </button>
+                  <div className="rounded-lg bg-[#0B0D12] border border-[#1E2433] p-3 space-y-1">
+                    <div className="text-[11px] font-semibold text-[#CBD5E1]">
+                      {t.cursorHowToTitle}
+                    </div>
+                    <p className="text-[11px] text-[#8E98B0] leading-relaxed">
+                      {t.cursorHowToBody}
+                    </p>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}

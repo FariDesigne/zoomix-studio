@@ -497,6 +497,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
             cursor={cursor}
             onUpdateCursor={onUpdateCursor}
             showInteractivePreview
+            isDesktopApp={Boolean(kadrDesktop?.isElectron)}
           />
         </div>
       </div>

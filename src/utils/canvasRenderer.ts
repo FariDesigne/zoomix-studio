@@ -167,37 +167,75 @@ export function computeCardLayout(
   const videoAvailH = Math.max(40, availH - estBarH);
   const fitRatio = Math.min(availW / safeSrcW, videoAvailH / safeSrcH);
 
-  const outerScale = Math.max(0.4, (frame.freeScale ?? 1) * Math.max(0.5, cardScale));
+  const outerScale = Math.max(0.5, cardScale);
 
-  const videoW = Math.round(safeSrcW * fitRatio * outerScale);
-  const videoH = Math.round(safeSrcH * fitRatio * outerScale);
-  const barHeight = frame.showWindowBar
+  const baseVideoW = Math.round(safeSrcW * fitRatio * outerScale);
+  const baseVideoH = Math.round(safeSrcH * fitRatio * outerScale);
+  const baseBarHeight = frame.showWindowBar
     ? Math.max(14, Math.round(minDim * 0.03 * outerScale))
     : 0;
 
-  const cardW = videoW;
-  const cardH = videoH + barHeight;
+  const cardW = baseVideoW;
+  const cardH = baseVideoH + baseBarHeight;
 
-  // Keep the focused region (1 / scale) visible inside the canvas when freeScale/cardScale overflows
-  const visibleCardW = Math.min(videoW, canvasWidth);
-  const visibleCardH = Math.min(videoH, canvasHeight);
-  const fitScaleX = (visibleCardW / Math.max(1, videoW)) * scale;
-  const fitScaleY = (visibleCardH / Math.max(1, videoH)) * scale;
+  // Keep the focused region (1 / scale) visible inside the canvas when cardScale overflows
+  const visibleCardW = Math.min(baseVideoW, canvasWidth);
+  const visibleCardH = Math.min(baseVideoH, canvasHeight);
+  const fitScaleX = (visibleCardW / Math.max(1, baseVideoW)) * scale;
+  const fitScaleY = (visibleCardH / Math.max(1, baseVideoH)) * scale;
   const effectiveScale =
     scale <= 1 ? scale : Math.max(1, Math.min(scale, fitScaleX, fitScaleY));
 
-  const drawW = videoW * effectiveScale;
-  const drawH = videoH * effectiveScale;
-  let relDrawX = videoW * 0.5 - focusX * drawW;
-  let relDrawY = videoH * 0.5 - focusY * drawH;
+  // Frame tab zoom stays strictly inside the outer rounded card:
+  // - < 1x shrinks the entire window (video + top window bar together) inside the frosted glass card
+  // - >= 1x keeps the window full-frame and zooms the video centered at (0.5, 0.5)
+  const frameZoom = Math.max(0.25, frame.freeScale ?? 1);
+  const windowScale = Math.min(1, frameZoom);
+  const contentFrameZoom = Math.max(1, frameZoom);
 
-  // Clamp so zoomed video always fills the frame without empty edge gaps
-  relDrawX = Math.max(-(drawW - videoW), Math.min(0, relDrawX));
-  relDrawY = Math.max(-(drawH - videoH), Math.min(0, relDrawY));
+  const videoW = baseVideoW * windowScale;
+  const videoH = baseVideoH * windowScale;
+  const barHeight = baseBarHeight * windowScale;
+  const winTotalH = videoH + barHeight;
 
-  // Track the active focus coordinate in the canvas when freeScale/cardScale overflows the viewport
-  const focusInCardX = relDrawX + focusX * drawW;
-  const focusInCardY = barHeight + relDrawY + focusY * drawH;
+  let relWinX = 0;
+  let relWinY = 0;
+  if (windowScale < 0.999) {
+    const gapX = cardW - videoW;
+    const gapY = cardH - winTotalH;
+    relWinX = Math.max(
+      0,
+      Math.min(gapX, gapX * 0.5 + (frame.freeOffsetX ?? 0) * (gapX * 0.5))
+    );
+    relWinY = Math.max(
+      0,
+      Math.min(gapY, gapY * 0.5 + (frame.freeOffsetY ?? 0) * (gapY * 0.5))
+    );
+  }
+
+  const totalContentScale = effectiveScale * contentFrameZoom;
+  const drawW = videoW * totalContentScale;
+  const drawH = videoH * totalContentScale;
+
+  const effFocusX = effectiveScale > 1.001 ? focusX : 0.5;
+  const effFocusY = effectiveScale > 1.001 ? focusY : 0.5;
+  const panInViewportX = windowScale < 0.999 ? 0 : frame.freeOffsetX ?? 0;
+  const panInViewportY = windowScale < 0.999 ? 0 : frame.freeOffsetY ?? 0;
+
+  const slackX = Math.max(0, drawW - videoW);
+  const slackY = Math.max(0, drawH - videoH);
+  const relDrawX = Math.max(
+    -slackX,
+    Math.min(0, videoW * 0.5 - effFocusX * drawW + panInViewportX * (slackX * 0.5))
+  );
+  const relDrawY = Math.max(
+    -slackY,
+    Math.min(0, videoH * 0.5 - effFocusY * drawH + panInViewportY * (slackY * 0.5))
+  );
+
+  // Track the active focus coordinate in the canvas when cardScale overflows the viewport
+  const focusInCardX = relWinX + relDrawX + effFocusX * drawW;
+  const focusInCardY = relWinY + barHeight + relDrawY + effFocusY * drawH;
 
   let trackedCardX = (canvasWidth - cardW) / 2;
   if (cardW > canvasWidth) {
@@ -213,14 +251,12 @@ export function computeCardLayout(
 
   const panSpanX = Math.max(canvasWidth * 0.65, cardW * 0.45);
   const panSpanY = Math.max(canvasHeight * 0.65, cardH * 0.45);
-  const panOffsetX =
-    (frame.freeOffsetX ?? 0) * canvasWidth * 0.65 + cardOffsetX * panSpanX;
-  const panOffsetY =
-    (frame.freeOffsetY ?? 0) * canvasHeight * 0.65 + cardOffsetY * panSpanY;
+  const panOffsetX = cardOffsetX * panSpanX;
+  const panOffsetY = cardOffsetY * panSpanY;
   const cardX = Math.round(trackedCardX + panOffsetX);
   const cardY = Math.round(trackedCardY + panOffsetY);
-  const videoX = cardX;
-  const videoY = cardY + barHeight;
+  const videoX = cardX + relWinX;
+  const videoY = cardY + relWinY + barHeight;
   const drawX = videoX + relDrawX;
   const drawY = videoY + relDrawY;
 
@@ -303,7 +339,7 @@ export function canvasPointToSourceNormalized(
   };
 }
 
-function drawRoundedRectPath(
+function traceRoundedRectSubpath(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -312,7 +348,6 @@ function drawRoundedRectPath(
   r: number
 ) {
   const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
   ctx.moveTo(x + radius, y);
   ctx.lineTo(x + w - radius, y);
   ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
@@ -323,6 +358,82 @@ function drawRoundedRectPath(
   ctx.lineTo(x, y + radius);
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  traceRoundedRectSubpath(ctx, x, y, w, h, r);
+}
+
+function drawStudioBackgroundLayer(
+  ctx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number,
+  background: BackgroundConfig,
+  bgImageElement?: HTMLImageElement | null
+) {
+  if (background.type === 'solid') {
+    ctx.fillStyle = background.solidColor;
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+  } else if (
+    background.type === 'image' &&
+    bgImageElement &&
+    bgImageElement.complete &&
+    bgImageElement.naturalWidth > 0
+  ) {
+    const imgW = bgImageElement.naturalWidth;
+    const imgH = bgImageElement.naturalHeight;
+    const coverScale = Math.max(canvasWidth / imgW, canvasHeight / imgH);
+    const drawImgW = imgW * coverScale;
+    const drawImgH = imgH * coverScale;
+    const drawImgX = (canvasWidth - drawImgW) / 2;
+    const drawImgY = (canvasHeight - drawImgH) / 2;
+
+    ctx.save();
+    if (background.imageBlur > 0) {
+      const scaledBlur = (background.imageBlur / 1080) * Math.min(canvasWidth, canvasHeight);
+      ctx.filter = `blur(${scaledBlur.toFixed(1)}px)`;
+    }
+    const overshoot = background.imageBlur > 0 ? 24 : 0;
+    ctx.drawImage(
+      bgImageElement,
+      drawImgX - overshoot,
+      drawImgY - overshoot,
+      drawImgW + overshoot * 2,
+      drawImgH + overshoot * 2
+    );
+    ctx.restore();
+
+    if (background.imageDim > 0) {
+      ctx.fillStyle = `rgba(6, 8, 12, ${background.imageDim})`;
+      ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+    }
+  } else {
+    const preset =
+      GRADIENT_PRESETS.find((g) => g.id === background.gradientId) || GRADIENT_PRESETS[0];
+    const rad = (preset.angle * Math.PI) / 180;
+    const halfW = canvasWidth / 2;
+    const halfH = canvasHeight / 2;
+    const dist = Math.hypot(halfW, halfH);
+    const x0 = halfW - Math.cos(rad) * dist;
+    const y0 = halfH - Math.sin(rad) * dist;
+    const x1 = halfW + Math.cos(rad) * dist;
+    const y1 = halfH + Math.sin(rad) * dist;
+
+    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+    for (const stop of preset.stops) {
+      grad.addColorStop(stop.offset, stop.color);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+  }
 }
 
 function traceOverlayShapePath(
@@ -337,6 +448,28 @@ function traceOverlayShapePath(
     ctx.closePath();
   } else {
     drawRoundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, Math.max(0, cornerRadius));
+  }
+}
+
+function drawTrimmedVideo(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement | HTMLCanvasElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const rawW = video instanceof HTMLCanvasElement ? video.width : video.videoWidth;
+  const rawH = video instanceof HTMLCanvasElement ? video.height : video.videoHeight;
+  if (rawW > 64 && rawH > 64) {
+    // Strip 1px left/top and 3px right/bottom to eliminate hardware YUV420 / DXGI green border artifacts
+    const sx = 1;
+    const sy = 1;
+    const sw = rawW - 4;
+    const sh = rawH - 4;
+    ctx.drawImage(video, sx, sy, sw, sh, dx - 0.5, dy - 0.5, dw + 1, dh + 1);
+  } else {
+    ctx.drawImage(video, dx - 0.5, dy - 0.5, dw + 1, dh + 1);
   }
 }
 
@@ -360,6 +493,10 @@ function renderCardContents(opts: {
   cornerRadius: number;
   scaleToRef: number;
   frame: FrameConfig;
+  background: BackgroundConfig;
+  bgImageElement?: HTMLImageElement | null;
+  canvasWidth: number;
+  canvasHeight: number;
   video: HTMLVideoElement | HTMLCanvasElement;
   currentTime: number;
   cursorTime: number;
@@ -369,6 +506,7 @@ function renderCardContents(opts: {
   overlaySegments?: OverlayEffectSegment[];
   showFocusGuide?: boolean;
   selectedSegment?: ZoomSegment | null;
+  is3DTexture?: boolean;
 }) {
   const {
     ctx,
@@ -376,6 +514,10 @@ function renderCardContents(opts: {
     cornerRadius,
     scaleToRef,
     frame,
+    background,
+    bgImageElement,
+    canvasWidth,
+    canvasHeight,
     video,
     currentTime,
     cursorTime,
@@ -385,28 +527,101 @@ function renderCardContents(opts: {
     overlaySegments,
     showFocusGuide,
     selectedSegment,
+    is3DTexture,
   } = opts;
+
+  const isWindowShrunk =
+    layout.videoW < layout.cardW - 1.5 ||
+    layout.videoH + layout.barHeight < layout.cardH - 1.5;
+
+  const winX = layout.videoX;
+  const winY = layout.videoY - layout.barHeight;
+  const winW = layout.videoW;
+  const winH = layout.videoH + layout.barHeight;
 
   ctx.save();
   drawRoundedRectPath(ctx, layout.cardX, layout.cardY, layout.cardW, layout.cardH, cornerRadius);
   ctx.clip();
 
-  // Fill card base
-  ctx.fillStyle = '#090B10';
-  ctx.fillRect(layout.cardX, layout.cardY, layout.cardW, layout.cardH);
+  // Translucent frosted white glass card backing when the inner window is shrunk inside the frame
+  if (is3DTexture) {
+    ctx.save();
+    drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement);
+    ctx.restore();
+  }
+  if (isWindowShrunk) {
+    if (background.type === 'image') {
+      ctx.save();
+      const frostPx = Math.max(8, Math.round(18 * scaleToRef));
+      ctx.filter = `blur(${frostPx}px)`;
+      drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement);
+      ctx.restore();
+    }
 
-  // Window header chrome if enabled
+    const glassGrad = ctx.createLinearGradient(
+      layout.cardX,
+      layout.cardY,
+      layout.cardX + layout.cardW,
+      layout.cardY + layout.cardH
+    );
+    glassGrad.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+    glassGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)');
+    glassGrad.addColorStop(1, 'rgba(255, 255, 255, 0.13)');
+    ctx.fillStyle = glassGrad;
+    ctx.fillRect(layout.cardX, layout.cardY, layout.cardW, layout.cardH);
+
+    // Subtle top specular sheen for translucent frosted white glass depth
+    const sheenGrad = ctx.createLinearGradient(
+      layout.cardX,
+      layout.cardY,
+      layout.cardX,
+      layout.cardY + layout.cardH * 0.42
+    );
+    sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
+    sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(layout.cardX, layout.cardY, layout.cardW, layout.cardH * 0.42);
+  } else {
+    ctx.fillStyle = '#0B0E14';
+    ctx.fillRect(layout.cardX, layout.cardY, layout.cardW, layout.cardH);
+  }
+
+  const innerWinRadius = isWindowShrunk
+    ? Math.max(
+        4,
+        Math.min(cornerRadius * 0.85, 16 * scaleToRef, winW * 0.15, winH * 0.15)
+      )
+    : 0;
+
+  if (isWindowShrunk) {
+    // Drop shadow behind the floating window (window bar + video together)
+    ctx.save();
+    drawRoundedRectPath(ctx, winX, winY, winW, winH, innerWinRadius);
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = Math.round(28 * scaleToRef);
+    ctx.shadowOffsetY = Math.round(10 * scaleToRef);
+    ctx.fillStyle = '#0B0E14';
+    ctx.fill();
+    ctx.restore();
+
+    // Clip the floating window (window bar + video) to its rounded rectangle
+    ctx.save();
+    drawRoundedRectPath(ctx, winX, winY, winW, winH, innerWinRadius);
+    ctx.clip();
+  }
+
+  // Window header chrome attached directly to the video window
   if (frame.showWindowBar && layout.barHeight > 0) {
     const isDarkBar = frame.windowBarTheme === 'dark';
     ctx.fillStyle = isDarkBar ? '#161922' : '#E8ECF2';
-    ctx.fillRect(layout.cardX, layout.cardY, layout.cardW, layout.barHeight);
+    ctx.fillRect(winX, winY, winW, layout.barHeight);
 
     ctx.fillStyle = isDarkBar ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.08)';
-    ctx.fillRect(layout.cardX, layout.cardY + layout.barHeight - 1, layout.cardW, 1);
+    ctx.fillRect(winX, winY + layout.barHeight - 1, winW, 1);
 
-    const dotRadius = Math.max(2.5, layout.barHeight * 0.16);
-    const dotY = layout.cardY + layout.barHeight / 2;
-    const firstDotX = layout.cardX + layout.barHeight * 0.65;
+    const dotRadius = Math.max(2, layout.barHeight * 0.16);
+    const dotY = winY + layout.barHeight / 2;
+    const firstDotX = winX + layout.barHeight * 0.65;
     const dotGap = dotRadius * 3.1;
     const dotColors = isDarkBar
       ? ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0.22)']
@@ -420,7 +635,7 @@ function renderCardContents(opts: {
     });
   }
 
-  // Clip strictly to video viewport below window bar
+  // Clip strictly to video viewport directly below window bar
   ctx.save();
   ctx.beginPath();
   ctx.rect(layout.videoX, layout.videoY, layout.videoW, layout.videoH);
@@ -430,7 +645,7 @@ function renderCardContents(opts: {
     video instanceof HTMLCanvasElement ? video.width > 0 && video.height > 0 : video.readyState >= 2;
 
   if (canDrawSource) {
-    ctx.drawImage(video, layout.drawX, layout.drawY, layout.drawW, layout.drawH);
+    drawTrimmedVideo(ctx, video, layout.drawX, layout.drawY, layout.drawW, layout.drawH);
 
     // Blur overlay effects (inside region or outside surround)
     if (overlaySegments && overlaySegments.length > 0) {
@@ -458,7 +673,8 @@ function renderCardContents(opts: {
             oCtx.clearRect(0, 0, scratch.width, scratch.height);
             oCtx.filter = `blur(${blurPx.toFixed(1)}px)`;
             const over = Math.ceil(blurPx * 2);
-            oCtx.drawImage(
+            drawTrimmedVideo(
+              oCtx,
               video,
               layout.drawX - layout.videoX,
               layout.drawY - layout.videoY,
@@ -502,7 +718,7 @@ function renderCardContents(opts: {
           ctx.clip();
           ctx.globalAlpha = fade;
           ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
-          ctx.drawImage(video, layout.drawX, layout.drawY, layout.drawW, layout.drawH);
+          drawTrimmedVideo(ctx, video, layout.drawX, layout.drawY, layout.drawW, layout.drawH);
           ctx.restore();
         }
       }
@@ -643,9 +859,25 @@ function renderCardContents(opts: {
     ctx.restore();
   }
 
-  ctx.restore(); // end video clip
+  ctx.restore(); // end video viewport clip
 
-  // Subtle inner hairline border on card edge for studio polish
+  if (isWindowShrunk) {
+    ctx.restore(); // end inner floating window clip
+
+    drawRoundedRectPath(
+      ctx,
+      winX + 0.5,
+      winY + 0.5,
+      Math.max(1, winW - 1),
+      Math.max(1, winH - 1),
+      innerWinRadius
+    );
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = Math.max(1, scaleToRef);
+    ctx.stroke();
+  }
+
+  // Subtle frosted glass hairline border on outer card edge
   drawRoundedRectPath(
     ctx,
     layout.cardX + 0.5,
@@ -654,7 +886,7 @@ function renderCardContents(opts: {
     layout.cardH - 1,
     cornerRadius
   );
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.strokeStyle = isWindowShrunk ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = Math.max(1, scaleToRef);
   ctx.stroke();
 
@@ -688,62 +920,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
   // 1. Background Layer
-  if (background.type === 'solid') {
-    ctx.fillStyle = background.solidColor;
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-  } else if (
-    background.type === 'image' &&
-    bgImageElement &&
-    bgImageElement.complete &&
-    bgImageElement.naturalWidth > 0
-  ) {
-    const imgW = bgImageElement.naturalWidth;
-    const imgH = bgImageElement.naturalHeight;
-    const coverScale = Math.max(canvasWidth / imgW, canvasHeight / imgH);
-    const drawImgW = imgW * coverScale;
-    const drawImgH = imgH * coverScale;
-    const drawImgX = (canvasWidth - drawImgW) / 2;
-    const drawImgY = (canvasHeight - drawImgH) / 2;
-
-    ctx.save();
-    if (background.imageBlur > 0) {
-      const scaledBlur = (background.imageBlur / 1080) * Math.min(canvasWidth, canvasHeight);
-      ctx.filter = `blur(${scaledBlur.toFixed(1)}px)`;
-    }
-    const overshoot = background.imageBlur > 0 ? 24 : 0;
-    ctx.drawImage(
-      bgImageElement,
-      drawImgX - overshoot,
-      drawImgY - overshoot,
-      drawImgW + overshoot * 2,
-      drawImgH + overshoot * 2
-    );
-    ctx.restore();
-
-    if (background.imageDim > 0) {
-      ctx.fillStyle = `rgba(6, 8, 12, ${background.imageDim})`;
-      ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-    }
-  } else {
-    // Gradient (also serves as fallback when image type has no uploaded image yet)
-    const preset =
-      GRADIENT_PRESETS.find((g) => g.id === background.gradientId) || GRADIENT_PRESETS[0];
-    const rad = (preset.angle * Math.PI) / 180;
-    const halfW = canvasWidth / 2;
-    const halfH = canvasHeight / 2;
-    const dist = Math.hypot(halfW, halfH);
-    const x0 = halfW - Math.cos(rad) * dist;
-    const y0 = halfH - Math.sin(rad) * dist;
-    const x1 = halfW + Math.cos(rad) * dist;
-    const y1 = halfH + Math.sin(rad) * dist;
-
-    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
-    for (const stop of preset.stops) {
-      grad.addColorStop(stop.offset, stop.color);
-    }
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-  }
+  drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement);
 
   // 2. Camera State & Card Layout
   const camera = computeCameraStateAtTime(
@@ -793,6 +970,10 @@ export function renderStudioFrame(params: RenderFrameParams): void {
         cornerRadius,
         scaleToRef,
         frame,
+        background,
+        bgImageElement,
+        canvasWidth,
+        canvasHeight,
         video,
         currentTime,
         cursorTime: resolvedCursorTime,
@@ -802,6 +983,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
         overlaySegments,
         showFocusGuide,
         selectedSegment,
+        is3DTexture: true,
       });
       offCtx.restore();
 
@@ -831,14 +1013,20 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     }
   }
 
-  // Standard flat 2D card render path
+  // Standard flat 2D card render path — clip out the card interior so drop shadow
+  // paints strictly outside the card, keeping the translucent white glass pure
   if (frame.shadowIntensity > 0) {
     ctx.save();
-    drawRoundedRectPath(ctx, layout.cardX, layout.cardY, layout.cardW, layout.cardH, cornerRadius);
+    ctx.beginPath();
+    ctx.rect(0, 0, canvasWidth, canvasHeight);
+    traceRoundedRectSubpath(ctx, layout.cardX, layout.cardY, layout.cardW, layout.cardH, cornerRadius);
+    ctx.clip('evenodd');
+
     ctx.shadowColor = `rgba(0, 0, 0, ${(0.62 * frame.shadowIntensity).toFixed(2)})`;
     ctx.shadowBlur = Math.round(58 * frame.shadowIntensity * scaleToRef);
     ctx.shadowOffsetY = Math.round(24 * frame.shadowIntensity * scaleToRef);
-    ctx.fillStyle = '#090B10';
+    ctx.fillStyle = '#FFFFFF';
+    drawRoundedRectPath(ctx, layout.cardX, layout.cardY, layout.cardW, layout.cardH, cornerRadius);
     ctx.fill();
     ctx.restore();
   }
@@ -849,6 +1037,10 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     cornerRadius,
     scaleToRef,
     frame,
+    background,
+    bgImageElement,
+    canvasWidth,
+    canvasHeight,
     video,
     currentTime,
     cursorTime: resolvedCursorTime,

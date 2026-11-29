@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('kadrDesktop', {
   getWindowCrop: () => ipcRenderer.invoke('kadr:get-window-crop'),
   getCursorNormalized: () => ipcRenderer.invoke('kadr:get-cursor'),
   startCursorTracker: (cursorConfig) => ipcRenderer.invoke('kadr:start-cursor-tracker', cursorConfig),
+  setCursorTrackerPaused: (paused) => ipcRenderer.invoke('kadr:set-cursor-paused', paused),
   stopCursorTracker: () => ipcRenderer.invoke('kadr:stop-cursor-tracker'),
   updateOverlayConfig: (cursorConfig) => ipcRenderer.invoke('kadr:update-overlay-config', cursorConfig),
   onBeforeClose: (cb) => {

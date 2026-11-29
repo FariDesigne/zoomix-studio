@@ -47,7 +47,7 @@ function startStaticServer(distDir) {
   });
 }
 
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 let clickWatcherProc = null;
 let activeWatcherHwnd = 0;
@@ -59,6 +59,58 @@ let overlayWin = null;
 let overlayTickTimer = null;
 let overlayPrevLeftDown = false;
 let latestCursorConfig = null;
+let cursorTrackerActive = false;
+let cursorTrackerPaused = false;
+let desiredHideOsCursor = false;
+let windowsCursorMayBeHidden = false;
+
+function shouldHideOsCursorNow() {
+  return Boolean(cursorTrackerActive && !cursorTrackerPaused && desiredHideOsCursor);
+}
+
+function isCustomCursorConfig(cfg) {
+  return Boolean(cfg && cfg.cursorStyle && cfg.cursorStyle !== 'system');
+}
+
+function syncWindowsCursorVisibilityFlag() {
+  const hide = shouldHideOsCursorNow();
+  if (hide) {
+    windowsCursorMayBeHidden = true;
+  }
+  if (clickWatcherProc && clickWatcherProc.stdin && !clickWatcherProc.stdin.destroyed) {
+    try {
+      clickWatcherProc.stdin.write(hide ? 'HIDE\n' : 'SHOW\n');
+    } catch {
+      // ignore pipe write error
+    }
+  } else if (!hide && windowsCursorMayBeHidden) {
+    restoreWindowsSystemCursorsFallback();
+  }
+}
+
+function restoreWindowsSystemCursorsFallback() {
+  if (process.platform !== 'win32' || !windowsCursorMayBeHidden) return;
+  windowsCursorMayBeHidden = false;
+  try {
+    const cmd = [
+      'Add-Type -TypeDefinition @"',
+      'using System;',
+      'using System.Runtime.InteropServices;',
+      'public class KadrRestore {',
+      '  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);',
+      '}',
+      '"@;',
+      '[KadrRestore]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 0) | Out-Null',
+    ].join(' ');
+    execFile(
+      'powershell.exe',
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', cmd],
+      { windowsHide: true }
+    );
+  } catch {
+    // ignore fallback restore error
+  }
+}
 
 function parseHwndFromSourceId(sourceId) {
   if (!sourceId || typeof sourceId !== 'string') return 0;
@@ -85,14 +137,16 @@ function getTargetDisplayBounds(pt) {
 function createOrShowOverlayWindow(cursorConfig) {
   if (cursorConfig) latestCursorConfig = cursorConfig;
   const pt = screen.getCursorScreenPoint();
-  const bounds = getTargetDisplayBounds(pt);
+  const bounds = screen.getDisplayNearestPoint(pt).bounds;
 
   if (overlayWin && !overlayWin.isDestroyed()) {
     overlayWin.setBounds(bounds);
     if (latestCursorConfig) {
       overlayWin.webContents.send('kadr:overlay-config', latestCursorConfig);
     }
-    overlayWin.showInactive();
+    if (!cursorTrackerPaused) {
+      overlayWin.showInactive();
+    }
     return;
   }
 
@@ -127,20 +181,47 @@ function createOrShowOverlayWindow(cursorConfig) {
     if (latestCursorConfig) {
       overlayWin.webContents.send('kadr:overlay-config', latestCursorConfig);
     }
-    overlayWin.showInactive();
+    if (!cursorTrackerPaused) {
+      overlayWin.showInactive();
+    }
   });
 
   overlayPrevLeftDown = false;
   if (overlayTickTimer) clearInterval(overlayTickTimer);
   overlayTickTimer = setInterval(() => {
     if (!overlayWin || overlayWin.isDestroyed()) return;
+    if (cursorTrackerPaused) return;
+
     const curPt = screen.getCursorScreenPoint();
-    const curBounds = overlayWin.getBounds();
+    let curBounds = overlayWin.getBounds();
+
+    // Follow pointer smoothly across monitors if user moves onto another display
+    if (
+      curPt.x < curBounds.x ||
+      curPt.x >= curBounds.x + curBounds.width ||
+      curPt.y < curBounds.y ||
+      curPt.y >= curBounds.y + curBounds.height
+    ) {
+      const nearestBounds = screen.getDisplayNearestPoint(curPt).bounds;
+      if (
+        nearestBounds.x !== curBounds.x ||
+        nearestBounds.y !== curBounds.y ||
+        nearestBounds.width !== curBounds.width ||
+        nearestBounds.height !== curBounds.height
+      ) {
+        overlayWin.setBounds(nearestBounds);
+        curBounds = nearestBounds;
+      }
+    }
+
     const justClicked = latestLeftDown && !overlayPrevLeftDown;
     overlayPrevLeftDown = latestLeftDown;
 
+    // Keep custom cursor overlay visible everywhere whenever OS cursor is hidden,
+    // so the user never loses their cursor over menus or the Stop/Pause controls.
     let visible = true;
     if (
+      !shouldHideOsCursorNow() &&
       selectedCaptureTarget &&
       !selectedCaptureTarget.isScreen &&
       latestWindowDipRect &&
@@ -159,7 +240,7 @@ function createOrShowOverlayWindow(cursorConfig) {
       visible,
       justClicked,
     });
-  }, 24);
+  }, 10);
 }
 
 function closeOverlayWindow() {
@@ -177,42 +258,110 @@ function closeOverlayWindow() {
 function startWindowsClickWatcher(hwndInt) {
   if (process.platform !== 'win32') return;
   const safeHwnd = Number.isFinite(hwndInt) && hwndInt > 0 ? Math.floor(hwndInt) : 0;
-  if (clickWatcherProc && activeWatcherHwnd === safeHwnd) return;
+  if (clickWatcherProc && activeWatcherHwnd === safeHwnd) {
+    syncWindowsCursorVisibilityFlag();
+    return;
+  }
   stopWindowsClickWatcher();
   activeWatcherHwnd = safeHwnd;
   try {
     const psScript = [
       'Add-Type -TypeDefinition @"',
       'using System;',
+      'using System.Threading;',
       'using System.Runtime.InteropServices;',
       '[StructLayout(LayoutKind.Sequential)] public struct KRect { public int Left; public int Top; public int Right; public int Bottom; }',
       'public class KadrTracker {',
       '  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);',
       '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out KRect rect);',
       '  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out KRect pvAttribute, int cbAttribute);',
+      '  [DllImport("user32.dll")] public static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, byte[] pvANDPlane, byte[] pvXORPlane);',
+      '  [DllImport("user32.dll")] public static extern bool SetSystemCursor(IntPtr hcur, uint id);',
+      '  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);',
+      '  public static volatile bool WantHidden = false;',
+      '  public static volatile bool ShouldQuit = false;',
+      '  private static readonly uint[] CursorIds = new uint[] {',
+      '    32512, 32513, 32514, 32515, 32516,',
+      '    32642, 32643, 32644, 32645, 32646,',
+      '    32648, 32649, 32650, 32651',
+      '  };',
+      '  public static void HideSystemCursors() {',
+      '    byte[] andMask = new byte[128];',
+      '    for (int i = 0; i < andMask.Length; i++) andMask[i] = 0xFF;',
+      '    byte[] xorMask = new byte[128];',
+      '    foreach (uint id in CursorIds) {',
+      '      IntPtr hCur = CreateCursor(IntPtr.Zero, 0, 0, 32, 32, andMask, xorMask);',
+      '      if (hCur != IntPtr.Zero) {',
+      '        SetSystemCursor(hCur, id);',
+      '      }',
+      '    }',
+      '  }',
+      '  public static void RestoreSystemCursors() {',
+      '    SystemParametersInfo(0x0057, 0, IntPtr.Zero, 0);',
+      '  }',
+      '  public static void StartStdinReader() {',
+      '    Thread t = new Thread(() => {',
+      '      try {',
+      '        string line;',
+      '        while ((line = Console.ReadLine()) != null) {',
+      '          string cmd = line.Trim().ToUpperInvariant();',
+      '          if (cmd == "HIDE") WantHidden = true;',
+      '          else if (cmd == "SHOW") WantHidden = false;',
+      '          else if (cmd == "QUIT") { WantHidden = false; ShouldQuit = true; break; }',
+      '        }',
+      '      } catch {}',
+      '      WantHidden = false;',
+      '      ShouldQuit = true;',
+      '    });',
+      '    t.IsBackground = true;',
+      '    t.Start();',
+      '  }',
       '}',
       '"@',
       `$hwnd = [IntPtr]::new(${safeHwnd});`,
+      `$parentPid = ${process.pid};`,
+      `[KadrTracker]::WantHidden = ${shouldHideOsCursorNow() ? '$true' : '$false'};`,
+      '[KadrTracker]::StartStdinReader();',
       '$prevLine = "";',
-      'while ($true) {',
-      '  if (([KadrTracker]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0) { $down = 1 } else { $down = 0 }',
-      '  $rectStr = "0|0|0|0";',
-      '  if ($hwnd -ne [IntPtr]::Zero) {',
-      '    $r = New-Object KRect;',
-      '    $hr = [KadrTracker]::DwmGetWindowAttribute($hwnd, 9, [ref]$r, [System.Runtime.InteropServices.Marshal]::SizeOf($r));',
-      '    if ($hr -ne 0) { $ok = [KadrTracker]::GetWindowRect($hwnd, [ref]$r); } else { $ok = $true; }',
-      '    if ($ok -and $r.Right -gt $r.Left -and $r.Bottom -gt $r.Top) { $rectStr = "$($r.Left)|$($r.Top)|$($r.Right)|$($r.Bottom)" }',
+      '$isHidden = $false;',
+      '$iter = 0;',
+      'try {',
+      '  while (-not [KadrTracker]::ShouldQuit) {',
+      '    $want = [KadrTracker]::WantHidden;',
+      '    if ($want -ne $isHidden) {',
+      '      if ($want) { [KadrTracker]::HideSystemCursors(); $isHidden = $true }',
+      '      else { [KadrTracker]::RestoreSystemCursors(); $isHidden = $false }',
+      '    }',
+      '    $iter++;',
+      '    if (($iter % 20) -eq 0) {',
+      '      $alive = Get-Process -Id $parentPid -ErrorAction SilentlyContinue;',
+      '      if (-not $alive) { break }',
+      '    }',
+      '    if (([KadrTracker]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0) { $down = 1 } else { $down = 0 }',
+      '    $rectStr = "0|0|0|0";',
+      '    if ($hwnd -ne [IntPtr]::Zero) {',
+      '      $r = New-Object KRect;',
+      '      $hr = [KadrTracker]::DwmGetWindowAttribute($hwnd, 9, [ref]$r, [System.Runtime.InteropServices.Marshal]::SizeOf($r));',
+      '      if ($hr -ne 0) { $ok = [KadrTracker]::GetWindowRect($hwnd, [ref]$r); } else { $ok = $true; }',
+      '      if ($ok -and $r.Right -gt $r.Left -and $r.Bottom -gt $r.Top) { $rectStr = "$($r.Left)|$($r.Top)|$($r.Right)|$($r.Bottom)" }',
+      '    }',
+      '    $line = "$down|$rectStr";',
+      '    if ($line -ne $prevLine) { [Console]::Out.WriteLine($line); [Console]::Out.Flush(); $prevLine = $line; }',
+      '    Start-Sleep -Milliseconds 12',
       '  }',
-      '  $line = "$down|$rectStr";',
-      '  if ($line -ne $prevLine) { [Console]::Out.WriteLine($line); [Console]::Out.Flush(); $prevLine = $line; }',
-      '  Start-Sleep -Milliseconds 20',
+      '} finally {',
+      '  [KadrTracker]::RestoreSystemCursors();',
       '}',
     ].join('\n');
+
+    if (shouldHideOsCursorNow()) {
+      windowsCursorMayBeHidden = true;
+    }
 
     clickWatcherProc = spawn(
       'powershell.exe',
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+      { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
     );
 
     clickWatcherProc.stdout.on('data', (chunk) => {
@@ -247,27 +396,44 @@ function startWindowsClickWatcher(hwndInt) {
       clickWatcherProc = null;
       activeWatcherHwnd = 0;
       latestLeftDown = false;
+      restoreWindowsSystemCursorsFallback();
     });
   } catch {
     clickWatcherProc = null;
     activeWatcherHwnd = 0;
     latestLeftDown = false;
+    restoreWindowsSystemCursorsFallback();
   }
 }
 
 function stopWindowsClickWatcher() {
-  if (clickWatcherProc) {
-    try {
-      clickWatcherProc.kill();
-    } catch {
-      // ignore kill error
-    }
-    clickWatcherProc = null;
-  }
+  const proc = clickWatcherProc;
+  clickWatcherProc = null;
   activeWatcherHwnd = 0;
   latestLeftDown = false;
   latestWindowDipRect = null;
   latestWindowPhysRect = null;
+
+  if (proc) {
+    try {
+      if (proc.stdin && !proc.stdin.destroyed) {
+        proc.stdin.write('SHOW\nQUIT\n');
+        proc.stdin.end();
+      }
+    } catch {
+      // ignore pipe close error
+    }
+    setTimeout(() => {
+      try {
+        if (!proc.killed) proc.kill();
+      } catch {
+        // ignore kill error
+      }
+      restoreWindowsSystemCursorsFallback();
+    }, 280);
+  } else {
+    restoreWindowsSystemCursorsFallback();
+  }
 }
 
 ipcMain.handle('kadr:list-capture-sources', async () => {
@@ -294,7 +460,11 @@ ipcMain.handle('kadr:prepare-capture-target', async (_event, target) => {
   latestWindowDipRect = null;
   latestWindowPhysRect = null;
   if (!target) {
+    cursorTrackerActive = false;
+    cursorTrackerPaused = false;
+    desiredHideOsCursor = false;
     stopWindowsClickWatcher();
+    closeOverlayWindow();
     return true;
   }
   const hwnd = parseHwndFromSourceId(target.sourceId);
@@ -362,6 +532,8 @@ ipcMain.handle('kadr:get-window-crop', () => {
 
 ipcMain.handle('kadr:update-overlay-config', (_event, cursorConfig) => {
   latestCursorConfig = cursorConfig || null;
+  desiredHideOsCursor = isCustomCursorConfig(latestCursorConfig);
+  syncWindowsCursorVisibilityFlag();
   if (overlayWin && !overlayWin.isDestroyed() && latestCursorConfig) {
     overlayWin.webContents.send('kadr:overlay-config', latestCursorConfig);
   }
@@ -369,13 +541,34 @@ ipcMain.handle('kadr:update-overlay-config', (_event, cursorConfig) => {
 });
 
 ipcMain.handle('kadr:start-cursor-tracker', (_event, cursorConfig) => {
+  cursorTrackerActive = true;
+  cursorTrackerPaused = false;
+  latestCursorConfig = cursorConfig || latestCursorConfig;
+  desiredHideOsCursor = isCustomCursorConfig(latestCursorConfig);
   const hwnd = parseHwndFromSourceId(selectedCaptureTarget?.sourceId);
   startWindowsClickWatcher(hwnd);
-  createOrShowOverlayWindow(cursorConfig);
+  syncWindowsCursorVisibilityFlag();
+  createOrShowOverlayWindow(latestCursorConfig);
+  return true;
+});
+
+ipcMain.handle('kadr:set-cursor-paused', (_event, paused) => {
+  cursorTrackerPaused = Boolean(paused);
+  syncWindowsCursorVisibilityFlag();
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    if (cursorTrackerPaused) {
+      overlayWin.hide();
+    } else if (cursorTrackerActive) {
+      overlayWin.showInactive();
+    }
+  }
   return true;
 });
 
 ipcMain.handle('kadr:stop-cursor-tracker', () => {
+  cursorTrackerActive = false;
+  cursorTrackerPaused = false;
+  desiredHideOsCursor = false;
   stopWindowsClickWatcher();
   closeOverlayWindow();
   return true;
@@ -536,7 +729,38 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  cursorTrackerActive = false;
+  desiredHideOsCursor = false;
+  stopWindowsClickWatcher();
+  closeOverlayWindow();
+});
+
+app.on('will-quit', () => {
+  cursorTrackerActive = false;
+  desiredHideOsCursor = false;
+  restoreWindowsSystemCursorsFallback();
+});
+
+process.on('SIGINT', () => {
+  cursorTrackerActive = false;
+  desiredHideOsCursor = false;
+  stopWindowsClickWatcher();
+  restoreWindowsSystemCursorsFallback();
+  app.quit();
+});
+
+process.on('SIGTERM', () => {
+  cursorTrackerActive = false;
+  desiredHideOsCursor = false;
+  stopWindowsClickWatcher();
+  restoreWindowsSystemCursorsFallback();
+  app.quit();
+});
+
 app.on('window-all-closed', () => {
+  cursorTrackerActive = false;
+  desiredHideOsCursor = false;
   stopWindowsClickWatcher();
   closeOverlayWindow();
   if (staticServer) {

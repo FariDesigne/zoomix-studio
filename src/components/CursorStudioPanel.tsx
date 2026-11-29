@@ -18,6 +18,7 @@ import {
   ClickEffectVariant,
   CursorCategory,
   CursorConfig,
+  CursorStyleId,
 } from '../types/studio';
 import { playClickSoundEffect } from '../utils/clickSound';
 import {
@@ -33,6 +34,7 @@ interface CursorStudioPanelProps {
   cursor: CursorConfig;
   onUpdateCursor: (patch: Partial<CursorConfig>) => void;
   showInteractivePreview?: boolean;
+  isDesktopApp?: boolean;
 }
 
 const CursorGlyphPreview: React.FC<{ preset: CursorStylePresetMeta }> = ({ preset }) => {
@@ -112,6 +114,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
   cursor,
   onUpdateCursor,
   showInteractivePreview = false,
+  isDesktopApp = false,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerPosRef = useRef<{ x: number; y: number }>({ x: 0.48, y: 0.52 });
@@ -119,6 +122,13 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
   const lastMovedAtRef = useRef<number>(performance.now());
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;
+  const lastCustomStyleRef = useRef<CursorStyleId>(
+    cursor.cursorStyle === 'system' ? 'arrow-black' : cursor.cursorStyle
+  );
+  if (cursor.cursorStyle !== 'system') {
+    lastCustomStyleRef.current = cursor.cursorStyle;
+  }
+  const isMergeMode = cursor.cursorStyle === 'system';
 
   useEffect(() => {
     if (!showInteractivePreview) return;
@@ -259,89 +269,143 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
         </div>
       )}
 
-      {/* Cursor Size */}
+      {/* Cursor Merge Mode: Custom Pointer vs Merge with Original Video Cursor */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-[#CBD5E1]">{t.cursorSizeMultiplierLabel}</span>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => onUpdateCursor({ cursorSize: 2.0 })}
-              className="text-[11px] text-[#4F6EF7] hover:text-[#7A93FA] transition-colors cursor-pointer"
-            >
-              {t.cursorSizeReset}
-            </button>
-            <span className="font-mono-tabular text-[#CBD5E1] font-semibold">
-              {cursor.cursorSize.toFixed(1)}x
-            </span>
+        <span className="block text-xs font-medium text-[#CBD5E1]">{t.cursorModeLabel}</span>
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#0B0D12] border border-[#222733]">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateCursor({
+                cursorStyle:
+                  lastCustomStyleRef.current === 'system'
+                    ? 'arrow-black'
+                    : lastCustomStyleRef.current,
+              })
+            }
+            className={`py-1.5 px-2 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+              !isMergeMode
+                ? 'bg-[#4F6EF7] text-white font-semibold'
+                : 'text-[#8E98B0] hover:text-[#F1F3F8]'
+            }`}
+          >
+            {t.cursorModeCustom}
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdateCursor({ cursorStyle: 'system' })}
+            className={`py-1.5 px-2 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+              isMergeMode
+                ? 'bg-[#4F6EF7] text-white font-semibold'
+                : 'text-[#8E98B0] hover:text-[#F1F3F8]'
+            }`}
+          >
+            {t.cursorModeMergeOriginal}
+          </button>
+        </div>
+        {isMergeMode ? (
+          <p className="text-[11px] text-[#98A2B8] leading-relaxed bg-[#141822] border border-[#252B3B] rounded-lg px-3 py-2">
+            {t.cursorMergeHint}
+          </p>
+        ) : showInteractivePreview ? (
+          <p
+            className={`text-[11px] leading-relaxed rounded-lg px-3 py-2 border ${
+              isDesktopApp
+                ? 'text-[#A7F3D0] bg-[#064E3B]/25 border-[#10B981]/35'
+                : 'text-[#98A2B8] bg-[#141822] border-[#252B3B]'
+            }`}
+          >
+            {isDesktopApp ? t.cursorAutoTransformDesktopHint : t.cursorAutoTransformWebHint}
+          </p>
+        ) : null}
+      </div>
+
+      {/* Cursor Size & Custom Style (only when drawing a custom pointer) */}
+      {!isMergeMode && (
+        <>
+          <div className="space-y-2 pt-3 border-t border-[#1D2230]">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[#CBD5E1]">{t.cursorSizeMultiplierLabel}</span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onUpdateCursor({ cursorSize: 2.0 })}
+                  className="text-[11px] text-[#4F6EF7] hover:text-[#7A93FA] transition-colors cursor-pointer"
+                >
+                  {t.cursorSizeReset}
+                </button>
+                <span className="font-mono-tabular text-[#CBD5E1] font-semibold">
+                  {cursor.cursorSize.toFixed(1)}x
+                </span>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={1.0}
+              max={4.0}
+              step={0.1}
+              dir="ltr"
+              value={cursor.cursorSize}
+              onChange={(e) => onUpdateCursor({ cursorSize: parseFloat(e.target.value) })}
+              className="studio-slider w-full"
+            />
           </div>
-        </div>
-        <input
-          type="range"
-          min={1.0}
-          max={4.0}
-          step={0.1}
-          dir="ltr"
-          value={cursor.cursorSize}
-          onChange={(e) => onUpdateCursor({ cursorSize: parseFloat(e.target.value) })}
-          className="studio-slider w-full"
-        />
-      </div>
 
-      {/* Cursor Style */}
-      <div className="space-y-2.5 pt-3 border-t border-[#1D2230]">
-        <span className="block text-xs font-medium text-[#CBD5E1]">{t.cursorStyleLabel}</span>
+          <div className="space-y-2.5 pt-3 border-t border-[#1D2230]">
+            <span className="block text-xs font-medium text-[#CBD5E1]">{t.cursorStyleLabel}</span>
 
-        {/* Category Tabs */}
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#0B0D12] border border-[#222733]">
-          {categories.map((cat) => {
-            const active = activeCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => onUpdateCursor({ cursorCategory: cat.id })}
-                title={cat.label}
-                className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#1D2330] text-[#F1F3F8] font-medium'
-                    : 'text-[#7E889F] hover:text-[#CBD5E1]'
-                }`}
-              >
-                {cat.icon}
-                <span className="truncate hidden sm:inline">{cat.label}</span>
-              </button>
-            );
-          })}
-        </div>
+            {/* Category Tabs */}
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#0B0D12] border border-[#222733]">
+              {categories.map((cat) => {
+                const active = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => onUpdateCursor({ cursorCategory: cat.id })}
+                    title={cat.label}
+                    className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#1D2330] text-[#F1F3F8] font-medium'
+                        : 'text-[#7E889F] hover:text-[#CBD5E1]'
+                    }`}
+                  >
+                    {cat.icon}
+                    <span className="truncate hidden sm:inline">{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-        {/* Visual Style Grid */}
-        <div className="grid grid-cols-4 gap-2 p-2 rounded-lg bg-[#0B0D12] border border-[#1E2330]">
-          {visiblePresets.map((preset) => {
-            const selected = cursor.cursorStyle === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() =>
-                  onUpdateCursor({
-                    cursorStyle: preset.id,
-                    cursorCategory: preset.category,
-                  })
-                }
-                aria-label={preset.id}
-                className={`h-11 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                  selected
-                    ? 'bg-[#17213A] border-[#4F6EF7] ring-1 ring-[#4F6EF7]/60'
-                    : 'bg-[#141822] border-[#242A3A] hover:border-[#3A435B]'
-                }`}
-              >
-                <CursorGlyphPreview preset={preset} />
-              </button>
-            );
-          })}
-        </div>
-      </div>
+            {/* Visual Style Grid */}
+            <div className="grid grid-cols-4 gap-2 p-2 rounded-lg bg-[#0B0D12] border border-[#1E2330]">
+              {visiblePresets.map((preset) => {
+                const selected = cursor.cursorStyle === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateCursor({
+                        cursorStyle: preset.id,
+                        cursorCategory: preset.category,
+                      })
+                    }
+                    aria-label={preset.id}
+                    className={`h-11 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[#17213A] border-[#4F6EF7] ring-1 ring-[#4F6EF7]/60'
+                        : 'bg-[#141822] border-[#242A3A] hover:border-[#3A435B]'
+                    }`}
+                  >
+                    <CursorGlyphPreview preset={preset} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Click Effect Mode */}
       <div className="space-y-3 pt-3 border-t border-[#1D2230]">

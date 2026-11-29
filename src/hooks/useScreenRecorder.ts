@@ -207,6 +207,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           } | null>;
           getCursorNormalized?: () => Promise<{ x: number; y: number; leftDown?: boolean }>;
           startCursorTracker?: (cfg?: CursorConfig) => Promise<boolean>;
+          setCursorTrackerPaused?: (paused: boolean) => Promise<boolean>;
           stopCursorTracker?: () => Promise<boolean>;
         };
       }).kadrDesktop;
@@ -373,10 +374,11 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
                 const vw = cropVideo.videoWidth;
                 const vh = cropVideo.videoHeight;
                 if (vw <= 0 || vh <= 0) return;
-                const sx = Math.max(0, Math.min(vw - 2, activeCrop.x * vw));
-                const sy = Math.max(0, Math.min(vh - 2, activeCrop.y * vh));
-                const sw = Math.max(2, Math.min(vw - sx, activeCrop.width * vw));
-                const sh = Math.max(2, Math.min(vh - sy, activeCrop.height * vh));
+                const inset = vw > 64 && vh > 64 ? 1 : 0;
+                const sx = Math.max(inset, Math.min(vw - 2 - inset, activeCrop.x * vw));
+                const sy = Math.max(inset, Math.min(vh - 2 - inset, activeCrop.y * vh));
+                const sw = Math.max(2, Math.min(vw - sx - inset * 2, activeCrop.width * vw));
+                const sh = Math.max(2, Math.min(vh - sy - inset * 2, activeCrop.height * vh));
                 cropCtx.drawImage(cropVideo, sx, sy, sw, sh, 0, 0, outW, outH);
               };
 
@@ -510,8 +512,12 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             const isLeftDown = Boolean(pt.leftDown);
             const justClicked = isLeftDown && !prevLeftDown;
             prevLeftDown = isLeftDown;
+            const liveElapsedSec = Math.max(
+              0,
+              (performance.now() - startTimeRef.current - pausedAccumRef.current) / 1000
+            );
             recordedCursorTrack.push({
-              time: Number(elapsedSecondsRef.current.toFixed(2)),
+              time: Number(liveElapsedSec.toFixed(3)),
               x: Number(pt.x.toFixed(3)),
               y: Number(pt.y.toFixed(3)),
               ...(justClicked ? { isClick: true } : {}),
@@ -617,14 +623,19 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   const togglePause = useCallback(() => {
     const rec = mediaRecorderRef.current;
     if (!rec) return;
+    const kadrDesktop = (window as unknown as {
+      kadrDesktop?: { setCursorTrackerPaused?: (paused: boolean) => Promise<boolean> };
+    }).kadrDesktop;
     if (rec.state === 'recording') {
       rec.pause();
       pauseStartedRef.current = performance.now();
       setIsPaused(true);
+      kadrDesktop?.setCursorTrackerPaused?.(true).catch(() => {});
     } else if (rec.state === 'paused') {
       pausedAccumRef.current += performance.now() - pauseStartedRef.current;
       rec.resume();
       setIsPaused(false);
+      kadrDesktop?.setCursorTrackerPaused?.(false).catch(() => {});
     }
   }, []);
 

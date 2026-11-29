@@ -111,6 +111,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<InspectorTab>('zoom');
   const [isPickingFocus, setIsPickingFocus] = useState(false);
   const [isTracingCursor, setIsTracingCursor] = useState(false);
+  const [isAutoTracingCursor, setIsAutoTracingCursor] = useState(false);
 
   const [frame, setFrame] = useState<FrameConfig>(DEFAULT_FRAME_CONFIG);
   const [background, setBackground] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_CONFIG);
@@ -1430,6 +1431,36 @@ export default function App() {
     [currentSourceTime, recordUndoCheckpoint]
   );
 
+  const handleStartAutoTraceCursor = useCallback(
+    (speed?: number) => {
+      if (!source) return;
+      if (isTracingCursor) {
+        setIsTracingCursor(false);
+        setIsAutoTracingCursor(false);
+        setIsPlaying(false);
+        return;
+      }
+      if (typeof speed === 'number') {
+        setPlaybackRate(speed);
+      }
+      if (currentTime >= editedDuration - 0.15) {
+        handleSeek(0);
+      }
+      setIsPickingFocus(false);
+      setIsTracingCursor(true);
+      setIsAutoTracingCursor(true);
+      setIsPlaying(true);
+    },
+    [source, isTracingCursor, currentTime, editedDuration, handleSeek]
+  );
+
+  useEffect(() => {
+    if (!isPlaying && isAutoTracingCursor) {
+      setIsAutoTracingCursor(false);
+      setIsTracingCursor(false);
+    }
+  }, [isPlaying, isAutoTracingCursor]);
+
   const handleResetStyle = useCallback(() => {
     recordUndoCheckpoint();
     setFrame(DEFAULT_FRAME_CONFIG);
@@ -1710,8 +1741,10 @@ export default function App() {
             }}
             cursorTrackCount={source.cursorTrack?.length || 0}
             isTracingCursor={isTracingCursor}
+            onStartAutoTraceCursor={handleStartAutoTraceCursor}
             onToggleTraceCursor={() => {
               setIsPickingFocus(false);
+              setIsAutoTracingCursor(false);
               setIsTracingCursor((v) => !v);
             }}
             onClearCursorTrack={() => {

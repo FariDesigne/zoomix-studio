@@ -950,18 +950,20 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onToggleTraceCursor}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isTracingCursor
-                ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
-                : 'bg-[#141822] hover:bg-[#1E2432] text-[#E2E8F0] border-[#222733]'
-            }`}
-          >
-            <MousePointerClick className="w-3.5 h-3.5" />
-            <span>{t.traceCursorBtn}</span>
-          </button>
+          {(isTracingCursor || !source.cursorTrack?.length) && (
+            <button
+              type="button"
+              onClick={onToggleTraceCursor}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isTracingCursor
+                  ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
+                  : 'bg-[#141822] hover:bg-[#1E2432] text-[#E2E8F0] border-[#222733]'
+              }`}
+            >
+              <MousePointerClick className="w-3.5 h-3.5" />
+              <span>{t.traceCursorBtn}</span>
+            </button>
+          )}
 
           <button
             type="button"

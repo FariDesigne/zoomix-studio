@@ -217,6 +217,19 @@ export interface Translations {
   cursorSpotlightLabel: string;
   cursorSizeLabel: string;
   cursorOpacityLabel: string;
+  cursorModeLabel: string;
+  cursorModeCustom: string;
+  cursorModeMergeOriginal: string;
+  cursorMergeHint: string;
+  cursorAutoTransformDesktopHint: string;
+  cursorAutoTransformWebHint: string;
+  cursorAutoTrackedSummary: (count: number) => string;
+  cursorAutoTraceBtn: string;
+  cursorAutoTraceSlowBtn: string;
+  cursorAutoTraceStopBtn: string;
+  cursorManualTraceBtn: string;
+  cursorHowToTitle: string;
+  cursorHowToBody: string;
 
   // Export Modal
   exportModalTitle: string;
@@ -434,8 +447,8 @@ const ar: Translations = {
 
   aspectRatioLabel: 'أبعاد الإطار النهائي',
   aspectAuto: 'تلقائي',
-  freeZoomSectionLabel: 'زوم الفيديو المستقل (يتجاوز الحواف)',
-  freeScaleLabel: 'التكبير الحر',
+  freeZoomSectionLabel: 'حجم الفيديو داخل الإطار',
+  freeScaleLabel: 'التكبير والتصغير',
   freeOffsetXLabel: 'إزاحة أفقية (X)',
   freeOffsetYLabel: 'إزاحة عمودية (Y)',
   freeFillBtn: 'ملء الإطار',
@@ -481,6 +494,24 @@ const ar: Translations = {
   cursorSpotlightLabel: 'هالة تمييز دائمة حول المؤشر',
   cursorSizeLabel: 'حجم التأثير',
   cursorOpacityLabel: 'الشفافية',
+  cursorModeLabel: 'سلوك المؤشر أثناء التسجيل',
+  cursorModeCustom: 'تحويل الماوس تلقائياً',
+  cursorModeMergeOriginal: 'إبقاء سهم النظام الأصلي',
+  cursorMergeHint:
+    'يُبقي سهم الويندوز/النظام الأصلي كما هو ويضيف حوله فقط الهالة وتأثيرات النقر.',
+  cursorAutoTransformDesktopHint:
+    'يعمل تلقائياً مثل Camtasia: عند بدء التسجيل يختفي سهم النظام ويتحول مؤشر حاسوبك فوراً إلى الشكل المختار هنا دون ظهور سهمين.',
+  cursorAutoTransformWebHint:
+    'في متصفح الويب تمنع الحماية تغيير سهم النظام خارج التبويب؛ لتفعيل التحويل التلقائي الشامل للماوس استخدم نسخة سطح المكتب (Zoomix Studio Desktop).',
+  cursorAutoTrackedSummary: (count) =>
+    `تم تسجيل حركة الماوس تلقائياً (${count} نقطة) — يمكنك تغيير شكل المؤشر أو حجمه أو تأثيراته أعلاه بحرية.`,
+  cursorAutoTraceBtn: 'تتبع الماوس للفيديو المستورد',
+  cursorAutoTraceSlowBtn: 'تتبع بطيء 0.5x',
+  cursorAutoTraceStopBtn: 'إيقاف التتبع',
+  cursorManualTraceBtn: 'تحديد يدوي (نقطة بنقطة)',
+  cursorHowToTitle: 'فيديو مستورد بدون مسار ماوس',
+  cursorHowToBody:
+    'الفيديوهات المسجلة داخل Zoomix Desktop تحفظ مسار الماوس تلقائياً. للملفات الخارجية المستوردة فقط، يمكنك تسجيل حركة الماوس أثناء التشغيل لإضافة تأثيرات المؤشر.',
 
   exportModalTitle: 'تصدير الفيديو النهائي',
   exportResolutionLabel: 'دقة التصدير',
@@ -704,8 +735,8 @@ const en: Translations = {
 
   aspectRatioLabel: 'Output Aspect Ratio',
   aspectAuto: 'Auto',
-  freeZoomSectionLabel: 'Independent Video Zoom (Overflow)',
-  freeScaleLabel: 'Free Scale',
+  freeZoomSectionLabel: 'Video Scale Inside Frame',
+  freeScaleLabel: 'Zoom In / Out',
   freeOffsetXLabel: 'Pan X',
   freeOffsetYLabel: 'Pan Y',
   freeFillBtn: 'Fill Frame',
@@ -751,6 +782,24 @@ const en: Translations = {
   cursorSpotlightLabel: 'Persistent halo around cursor',
   cursorSizeLabel: 'Size',
   cursorOpacityLabel: 'Opacity',
+  cursorModeLabel: 'Cursor Behavior During Capture',
+  cursorModeCustom: 'Auto-Transform Cursor',
+  cursorModeMergeOriginal: 'Keep OS Cursor',
+  cursorMergeHint:
+    'Keeps your native OS pointer visible and renders only the halo, click ripples, and click sound.',
+  cursorAutoTransformDesktopHint:
+    'Camtasia-style automatic switch: once recording starts, your OS pointer automatically turns into the selected style everywhere with zero double cursor.',
+  cursorAutoTransformWebHint:
+    'Browsers restrict changing the OS cursor outside the tab; run Zoomix Studio Desktop (.exe) for automatic global cursor transformation.',
+  cursorAutoTrackedSummary: (count) =>
+    `Cursor path recorded automatically (${count} points) — adjust cursor style, size, or click effects above anytime.`,
+  cursorAutoTraceBtn: 'Track Cursor for Imported Video',
+  cursorAutoTraceSlowBtn: 'Slow 0.5x Trace',
+  cursorAutoTraceStopBtn: 'Stop Tracing',
+  cursorManualTraceBtn: 'Manual Point-by-Point',
+  cursorHowToTitle: 'Imported Video Without Cursor Data',
+  cursorHowToBody:
+    'Screen recordings captured in Zoomix Desktop record the cursor automatically. For external imported files, you can optionally trace the cursor during playback.',
 
   exportModalTitle: 'Export Final Video',
   exportResolutionLabel: 'Export Resolution',
