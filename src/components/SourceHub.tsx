@@ -238,9 +238,21 @@ export const SourceHub: React.FC<SourceHubProps> = ({
       )}
 
       {isModal ? (
-        <h2 className="text-lg font-bold text-[#F1F3F8] mb-5">{t.navSource}</h2>
+        <div className="flex items-center gap-2.5 mb-5">
+          <img
+            src="/zoomix-emblem.png"
+            alt={t.brandName}
+            className="h-6 w-auto object-contain select-none"
+          />
+          <h2 className="text-lg font-bold text-[#F1F3F8]">{t.navSource}</h2>
+        </div>
       ) : (
-        <div className="max-w-2xl mx-auto text-center mb-6">
+        <div className="max-w-2xl mx-auto text-center mb-6 space-y-3">
+          <img
+            src="/assets/aistudio/Zoomix_Studio_Logo_cb1fd7b0.png"
+            alt={t.brandName}
+            className="h-24 md:h-28 w-auto mx-auto object-contain select-none drop-shadow-[0_6px_22px_rgba(0,146,254,0.22)]"
+          />
           <h1 className="text-2xl md:text-3xl font-bold text-[#F1F3F8] tracking-tight text-balance">
             {t.heroTitle}
           </h1>

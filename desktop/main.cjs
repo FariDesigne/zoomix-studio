@@ -88,6 +88,10 @@ function syncWindowsCursorVisibilityFlag() {
   }
 }
 
+function encodePowerShellCommand(script) {
+  return Buffer.from(script, 'utf16le').toString('base64');
+}
+
 function restoreWindowsSystemCursorsFallback() {
   if (process.platform !== 'win32' || !windowsCursorMayBeHidden) return;
   windowsCursorMayBeHidden = false;
@@ -101,10 +105,20 @@ function restoreWindowsSystemCursorsFallback() {
       '}',
       '"@;',
       '[KadrRestore]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 0) | Out-Null',
-    ].join(' ');
+    ].join('\n');
     execFile(
       'powershell.exe',
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', cmd],
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-EncodedCommand',
+        encodePowerShellCommand(cmd),
+      ],
       { windowsHide: true }
     );
   } catch {
@@ -176,15 +190,19 @@ function createOrShowOverlayWindow(cursorConfig) {
   overlayWin.setAlwaysOnTop(true, 'screen-saver');
   overlayWin.setContentProtection(true);
   overlayWin.loadFile(path.join(__dirname, 'overlay.html'));
-  overlayWin.once('ready-to-show', () => {
+  const pushOverlayReady = () => {
     if (!overlayWin || overlayWin.isDestroyed()) return;
     if (latestCursorConfig) {
       overlayWin.webContents.send('kadr:overlay-config', latestCursorConfig);
     }
     if (!cursorTrackerPaused) {
+      overlayWin.setAlwaysOnTop(true, 'screen-saver');
       overlayWin.showInactive();
+      overlayWin.moveTop();
     }
-  });
+  };
+  overlayWin.webContents.once('did-finish-load', pushOverlayReady);
+  overlayWin.once('ready-to-show', pushOverlayReady);
 
   overlayPrevLeftDown = false;
   if (overlayTickTimer) clearInterval(overlayTickTimer);
@@ -271,11 +289,16 @@ function startWindowsClickWatcher(hwndInt) {
       'using System.Threading;',
       'using System.Runtime.InteropServices;',
       '[StructLayout(LayoutKind.Sequential)] public struct KRect { public int Left; public int Top; public int Right; public int Bottom; }',
+      '[StructLayout(LayoutKind.Sequential)] public struct KIconInfo { public bool fIcon; public int xHotspot; public int yHotspot; public IntPtr hbmMask; public IntPtr hbmColor; }',
       'public class KadrTracker {',
+      '  [DllImport("kernel32.dll", CharSet = CharSet.Auto)] public static extern IntPtr GetModuleHandle(string lpModuleName);',
       '  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);',
       '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out KRect rect);',
       '  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out KRect pvAttribute, int cbAttribute);',
       '  [DllImport("user32.dll")] public static extern IntPtr CreateCursor(IntPtr hInst, int xHotSpot, int yHotSpot, int nWidth, int nHeight, byte[] pvANDPlane, byte[] pvXORPlane);',
+      '  [DllImport("user32.dll")] public static extern IntPtr CreateIconIndirect(ref KIconInfo piconinfo);',
+      '  [DllImport("gdi32.dll")] public static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint cPlanes, uint cBitsPerPel, byte[] lpvBits);',
+      '  [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr hObject);',
       '  [DllImport("user32.dll")] public static extern bool SetSystemCursor(IntPtr hcur, uint id);',
       '  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);',
       '  public static volatile bool WantHidden = false;',
@@ -285,12 +308,31 @@ function startWindowsClickWatcher(hwndInt) {
       '    32642, 32643, 32644, 32645, 32646,',
       '    32648, 32649, 32650, 32651',
       '  };',
-      '  public static void HideSystemCursors() {',
+      '  private static IntPtr CreateBlankCursor() {',
+      '    IntPtr hInst = GetModuleHandle(null);',
       '    byte[] andMask = new byte[128];',
       '    for (int i = 0; i < andMask.Length; i++) andMask[i] = 0xFF;',
       '    byte[] xorMask = new byte[128];',
+      '    IntPtr hCur = CreateCursor(hInst, 0, 0, 32, 32, andMask, xorMask);',
+      '    if (hCur != IntPtr.Zero) return hCur;',
+      '    byte[] oneAnd = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF };',
+      '    byte[] oneXor = new byte[] { 0x00, 0x00, 0x00, 0x00 };',
+      '    IntPtr hAnd = CreateBitmap(1, 1, 1, 1, oneAnd);',
+      '    IntPtr hXor = CreateBitmap(1, 1, 1, 1, oneXor);',
+      '    KIconInfo ii = new KIconInfo();',
+      '    ii.fIcon = false;',
+      '    ii.xHotspot = 0;',
+      '    ii.yHotspot = 0;',
+      '    ii.hbmMask = hAnd;',
+      '    ii.hbmColor = hXor;',
+      '    IntPtr hIcon = CreateIconIndirect(ref ii);',
+      '    if (hAnd != IntPtr.Zero) DeleteObject(hAnd);',
+      '    if (hXor != IntPtr.Zero) DeleteObject(hXor);',
+      '    return hIcon;',
+      '  }',
+      '  public static void HideSystemCursors() {',
       '    foreach (uint id in CursorIds) {',
-      '      IntPtr hCur = CreateCursor(IntPtr.Zero, 0, 0, 32, 32, andMask, xorMask);',
+      '      IntPtr hCur = CreateBlankCursor();',
       '      if (hCur != IntPtr.Zero) {',
       '        SetSystemCursor(hCur, id);',
       '      }',
@@ -360,9 +402,26 @@ function startWindowsClickWatcher(hwndInt) {
 
     clickWatcherProc = spawn(
       'powershell.exe',
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-EncodedCommand',
+        encodePowerShellCommand(psScript),
+      ],
+      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
     );
+
+    if (clickWatcherProc.stderr) {
+      clickWatcherProc.stderr.on('data', (errChunk) => {
+        const msg = errChunk.toString().trim();
+        if (msg) console.error('[Zoomix CursorWatcher stderr]', msg);
+      });
+    }
 
     clickWatcherProc.stdout.on('data', (chunk) => {
       const lines = chunk.toString().trim().split(/\r?\n/);
@@ -467,10 +526,10 @@ ipcMain.handle('kadr:prepare-capture-target', async (_event, target) => {
     closeOverlayWindow();
     return true;
   }
-  const hwnd = parseHwndFromSourceId(target.sourceId);
+  const hwnd = target.isScreen ? 0 : parseHwndFromSourceId(target.sourceId);
+  startWindowsClickWatcher(hwnd);
   if (hwnd > 0 && !target.isScreen && target.includeWindowPopups) {
-    startWindowsClickWatcher(hwnd);
-    const deadline = Date.now() + 400;
+    const deadline = Date.now() + 500;
     while (!latestWindowPhysRect && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 25));
     }

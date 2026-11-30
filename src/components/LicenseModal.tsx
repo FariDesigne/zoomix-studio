@@ -52,11 +52,16 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#4F6EF7]/15 border border-[#4F6EF7]/35 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-lg bg-[#161D2E] border border-[#2B3650] flex items-center justify-center p-1 relative">
+              <img
+                src="/zoomix-emblem.png"
+                alt={t.brandName}
+                className="w-full h-full object-contain select-none"
+              />
               {isPro ? (
-                <Crown className="w-4 h-4 text-[#FBBF24]" />
+                <Crown className="w-3 h-3 text-[#FBBF24] absolute -top-1 -end-1 drop-shadow" />
               ) : (
-                <KeyRound className="w-4 h-4 text-[#6C88FF]" />
+                <KeyRound className="w-3 h-3 text-[#6C88FF] absolute -top-1 -end-1 drop-shadow" />
               )}
             </div>
             <div>

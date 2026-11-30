@@ -1,7 +1,26 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title Kadr Studio - Windows 11
+title Zoomix Studio - Windows
+
+if exist "desktop\dist-exe\win-unpacked\Zoomix Studio.exe" (
+  start "" "%~dp0desktop\dist-exe\win-unpacked\Zoomix Studio.exe"
+  exit /b 0
+)
+
+if exist "desktop\node_modules\electron\dist\electron.exe" (
+  where node >nul 2>nul
+  if not errorlevel 1 (
+    if not exist "dist\index.html" (
+      echo Building Zoomix Studio desktop bundle...
+      call npm run build
+    )
+    if exist "dist\index.html" (
+      start "" "%~dp0desktop\node_modules\electron\dist\electron.exe" "%~dp0desktop"
+      exit /b 0
+    )
+  )
+)
 
 where node >nul 2>nul
 if errorlevel 1 (

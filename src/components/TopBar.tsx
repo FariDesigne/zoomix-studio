@@ -31,11 +31,18 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   return (
     <header className="h-14 border-b border-[#222733] bg-[#0E1118] px-5 flex items-center justify-between gap-4 shrink-0">
-      {/* Brand wordmark + Pro badge */}
+      {/* Brand logo + wordmark + Pro badge */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <span className="text-base font-bold tracking-tight text-[#F1F3F8] whitespace-nowrap">
-          {t.brandName}
-        </span>
+        <div className="flex items-center gap-2">
+          <img
+            src="/zoomix-emblem.png"
+            alt={t.brandName}
+            className="h-7 w-auto object-contain select-none"
+          />
+          <span className="text-base font-bold tracking-tight text-[#F1F3F8] whitespace-nowrap">
+            {t.brandName}
+          </span>
+        </div>
         {isPro && (
           <button
             type="button"
