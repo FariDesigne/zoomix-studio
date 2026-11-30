@@ -34,8 +34,6 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
-      # FIX: the project uses Bun (tauri-action runs "bun tauri build"),
-      # so Bun must be installed on the runner.
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -53,7 +51,6 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      # FIX: install frontend dependencies with Bun instead of npm.
       - name: Install frontend dependencies
         run: bun install
 

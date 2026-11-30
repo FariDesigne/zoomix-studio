@@ -92,8 +92,8 @@ function encodePowerShellCommand(script) {
   return Buffer.from(script, 'utf16le').toString('base64');
 }
 
-function restoreWindowsSystemCursorsFallback() {
-  if (process.platform !== 'win32' || !windowsCursorMayBeHidden) return;
+function restoreWindowsSystemCursorsFallback(force = false) {
+  if (process.platform !== 'win32' || (!windowsCursorMayBeHidden && !force)) return;
   windowsCursorMayBeHidden = false;
   try {
     const cmd = [
@@ -190,14 +190,21 @@ function createOrShowOverlayWindow(cursorConfig) {
   overlayWin.setAlwaysOnTop(true, 'screen-saver');
   overlayWin.setContentProtection(true);
   overlayWin.loadFile(path.join(__dirname, 'overlay.html'));
+  overlayWin.webContents.once('did-fail-load', () => {
+    desiredHideOsCursor = false;
+    syncWindowsCursorVisibilityFlag();
+    restoreWindowsSystemCursorsFallback(true);
+  });
   const pushOverlayReady = () => {
     if (!overlayWin || overlayWin.isDestroyed()) return;
     if (latestCursorConfig) {
       overlayWin.webContents.send('kadr:overlay-config', latestCursorConfig);
     }
+    overlayWin.setIgnoreMouseEvents(true, { forward: false });
     if (!cursorTrackerPaused) {
       overlayWin.setAlwaysOnTop(true, 'screen-saver');
       overlayWin.showInactive();
+      overlayWin.setIgnoreMouseEvents(true, { forward: false });
       overlayWin.moveTop();
     }
   };
@@ -752,7 +759,7 @@ async function createWindow() {
     const fallbackTimer = setTimeout(() => {
       ipcMain.removeListener('kadr:app-close-ready', onReady);
       finalizeClose();
-    }, 2500);
+    }, 600);
 
     const onReady = () => {
       clearTimeout(fallbackTimer);
@@ -775,10 +782,22 @@ async function createWindow() {
     }
   });
 
+  win.on('closed', () => {
+    cursorTrackerActive = false;
+    desiredHideOsCursor = false;
+    stopWindowsClickWatcher();
+    closeOverlayWindow();
+    restoreWindowsSystemCursorsFallback(true);
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+
   win.loadURL(`http://127.0.0.1:${port}`);
 }
 
 app.whenReady().then(() => {
+  restoreWindowsSystemCursorsFallback(true);
   createWindow();
 
   app.on('activate', () => {
