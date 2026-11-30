@@ -110,8 +110,6 @@ export default function App() {
   const [keyboardTarget, setKeyboardTarget] = useState<'clip' | 'zoom' | 'overlay' | null>(null);
   const [activeTab, setActiveTab] = useState<InspectorTab>('zoom');
   const [isPickingFocus, setIsPickingFocus] = useState(false);
-  const [isTracingCursor, setIsTracingCursor] = useState(false);
-  const [isAutoTracingCursor, setIsAutoTracingCursor] = useState(false);
 
   const [frame, setFrame] = useState<FrameConfig>(DEFAULT_FRAME_CONFIG);
   const [background, setBackground] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_CONFIG);
@@ -604,7 +602,6 @@ export default function App() {
       setFutureHistory([]);
       setShowSourceModal(false);
       setIsPickingFocus(false);
-      setIsTracingCursor(false);
     },
     [enqueueProjectSave]
   );
@@ -710,7 +707,6 @@ export default function App() {
         setFutureHistory([]);
         setShowSourceModal(false);
         setIsPickingFocus(false);
-        setIsTracingCursor(false);
       } catch {
         pushNotice('error', t.projectLoadError);
       }
@@ -1376,10 +1372,9 @@ export default function App() {
       }
 
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (e.code === 'Escape' && (isPickingFocus || isTracingCursor)) {
+      if (e.code === 'Escape' && isPickingFocus) {
         e.preventDefault();
         setIsPickingFocus(false);
-        setIsTracingCursor(false);
         return;
       }
       if (e.code === 'Space') {
@@ -1396,7 +1391,6 @@ export default function App() {
     showLicenseModal,
     showSaveModal,
     isPickingFocus,
-    isTracingCursor,
     keyboardTarget,
     selectedOverlayId,
     selectedSegmentId,
@@ -1409,57 +1403,6 @@ export default function App() {
     handleDeleteSegment,
     handleDeleteClip,
   ]);
-
-  const handleTraceCursorPoint = useCallback(
-    (x: number, y: number, isClick: boolean) => {
-      recordUndoCheckpoint(600);
-      const tNow = Number(currentSourceTime.toFixed(2));
-      setSource((curr) => {
-        if (!curr) return curr;
-        const existing = curr.cursorTrack ? [...curr.cursorTrack] : [];
-        const filtered = existing.filter((p) => Math.abs(p.time - tNow) > 0.08);
-        filtered.push({
-          time: tNow,
-          x: Number(x.toFixed(3)),
-          y: Number(y.toFixed(3)),
-          isClick,
-        });
-        filtered.sort((a, b) => a.time - b.time);
-        return { ...curr, cursorTrack: filtered };
-      });
-    },
-    [currentSourceTime, recordUndoCheckpoint]
-  );
-
-  const handleStartAutoTraceCursor = useCallback(
-    (speed?: number) => {
-      if (!source) return;
-      if (isTracingCursor) {
-        setIsTracingCursor(false);
-        setIsAutoTracingCursor(false);
-        setIsPlaying(false);
-        return;
-      }
-      if (typeof speed === 'number') {
-        setPlaybackRate(speed);
-      }
-      if (currentTime >= editedDuration - 0.15) {
-        handleSeek(0);
-      }
-      setIsPickingFocus(false);
-      setIsTracingCursor(true);
-      setIsAutoTracingCursor(true);
-      setIsPlaying(true);
-    },
-    [source, isTracingCursor, currentTime, editedDuration, handleSeek]
-  );
-
-  useEffect(() => {
-    if (!isPlaying && isAutoTracingCursor) {
-      setIsAutoTracingCursor(false);
-      setIsTracingCursor(false);
-    }
-  }, [isPlaying, isAutoTracingCursor]);
 
   const handleResetStyle = useCallback(() => {
     recordUndoCheckpoint();
@@ -1603,7 +1546,6 @@ export default function App() {
               cursor={cursor}
               bgImageElement={bgImageElement}
               isPickingFocus={isPickingFocus}
-              isTracingCursor={isTracingCursor}
               videoFrameVersion={videoFrameVersion}
               videoRef={videoRef}
               onTogglePlay={handleTogglePlay}
@@ -1611,7 +1553,6 @@ export default function App() {
               onChangePlaybackRate={setPlaybackRate}
               onToggleMute={() => setIsMuted((m) => !m)}
               onTogglePickFocus={() => {
-                setIsTracingCursor(false);
                 setIsPickingFocus((p) => !p);
               }}
               onPickFocusCoordinates={(x, y) => {
@@ -1623,11 +1564,6 @@ export default function App() {
                   });
                 }
               }}
-              onToggleTraceCursor={() => {
-                setIsPickingFocus(false);
-                setIsTracingCursor((v) => !v);
-              }}
-              onTraceCursorPoint={handleTraceCursorPoint}
               onSelectOverlay={(id) => {
                 setSelectedOverlayId(id);
                 if (id) {
@@ -1709,7 +1645,6 @@ export default function App() {
             zoomSegmentsCount={zoomSegments.length}
             isPickingFocus={isPickingFocus}
             onTogglePickFocus={() => {
-              setIsTracingCursor(false);
               setIsPickingFocus((p) => !p);
             }}
             onSeek={handleSeek}
@@ -1740,17 +1675,6 @@ export default function App() {
               setCursor((prev) => ({ ...prev, ...patch }));
             }}
             cursorTrackCount={source.cursorTrack?.length || 0}
-            isTracingCursor={isTracingCursor}
-            onStartAutoTraceCursor={handleStartAutoTraceCursor}
-            onToggleTraceCursor={() => {
-              setIsPickingFocus(false);
-              setIsAutoTracingCursor(false);
-              setIsTracingCursor((v) => !v);
-            }}
-            onClearCursorTrack={() => {
-              recordUndoCheckpoint();
-              setSource((curr) => (curr ? { ...curr, cursorTrack: [] } : curr));
-            }}
             selectedOverlay={selectedOverlay}
             onUpdateOverlay={handleUpdateOverlay}
             onDuplicateOverlay={handleDuplicateOverlay}

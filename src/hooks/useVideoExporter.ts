@@ -416,6 +416,7 @@ export function useVideoExporter() {
               cursorTrack: source.cursorTrack,
               bgImageElement,
               showFocusGuide: false,
+              showCustomCursorArrow: true,
             });
             finished = editedT >= duration;
           } else if (exportVideo) {
@@ -462,6 +463,7 @@ export function useVideoExporter() {
               cursorTrack: source.cursorTrack,
               bgImageElement,
               showFocusGuide: false,
+              showCustomCursorArrow: false,
             });
 
             if (exportVideo.ended || editedT >= duration - 0.025) {

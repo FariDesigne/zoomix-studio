@@ -27,11 +27,9 @@ export function applyEasing(t: number, easing: EasingType): number {
       return x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2;
     case 'spring': {
       if (x === 0 || x === 1) return x;
-      const c1 = 1.15;
-      const c2 = c1 * 1.525;
       return x < 0.5
-        ? (Math.pow(2 * x, 2) * ((c2 + 1) * 2 * x - c2)) / 2
-        : (Math.pow(2 * x - 2, 2) * ((c2 + 1) * (x * 2 - 2) + c2) + 2) / 2;
+        ? 8 * x * x * x * x
+        : 1 - Math.pow(-2 * x + 2, 4) / 2;
     }
   }
 }
@@ -166,17 +164,35 @@ export function computeCameraStateAtTime(
         rawProgress = (seg.endTime - time) / trans;
       }
 
-      const eased = Math.max(0, Math.min(1.06, applyEasing(rawProgress, seg.easing)));
-      zoomBlend = Math.max(0, Math.min(1, eased));
-      scale = 1 + (seg.scale - 1) * eased;
+      const targetScale = Math.max(1, seg.scale);
+      const eased = Math.max(0, Math.min(1, applyEasing(rawProgress, seg.easing)));
+      zoomBlend = eased;
+      scale = 1 + (targetScale - 1) * eased;
 
       // If segment follows cursor and a cursorTrack exists, blend live cursor smoothly with segment anchor
       const shouldFollowCursor = seg.followCursor !== false && tracked.hasTrack;
       const targetX = shouldFollowCursor ? tracked.x : seg.focusX;
       const targetY = shouldFollowCursor ? tracked.y : seg.focusY;
 
-      focusX = 0.5 + (targetX - 0.5) * zoomBlend;
-      focusY = 0.5 + (targetY - 0.5) * zoomBlend;
+      // Direct linear interpolation of the clamped final viewport offset keeps Zoom In/Out
+      // moving in a strict straight line toward the target without edge-bounce or S-curves.
+      if (scale > 1.0001 && targetScale > 1.0001) {
+        const finalOffsetX = Math.max(
+          -(targetScale - 1),
+          Math.min(0, 0.5 - targetX * targetScale)
+        );
+        const finalOffsetY = Math.max(
+          -(targetScale - 1),
+          Math.min(0, 0.5 - targetY * targetScale)
+        );
+        const curOffsetX = finalOffsetX * zoomBlend;
+        const curOffsetY = finalOffsetY * zoomBlend;
+        focusX = (0.5 - curOffsetX) / scale;
+        focusY = (0.5 - curOffsetY) / scale;
+      } else {
+        focusX = 0.5;
+        focusY = 0.5;
+      }
 
       // 3D Perspective Camera Pose & Independent Card Scale
       const preset: Zoom3DPreset = seg.threeDPreset || 'flat';

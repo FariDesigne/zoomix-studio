@@ -39,6 +39,7 @@ export interface RenderFrameParams {
   bgImageElement?: HTMLImageElement | null;
   showFocusGuide?: boolean;
   selectedSegment?: ZoomSegment | null;
+  showCustomCursorArrow?: boolean;
 }
 
 export interface OverlayRect {
@@ -506,6 +507,7 @@ function renderCardContents(opts: {
   overlaySegments?: OverlayEffectSegment[];
   showFocusGuide?: boolean;
   selectedSegment?: ZoomSegment | null;
+  showCustomCursorArrow?: boolean;
   is3DTexture?: boolean;
 }) {
   const {
@@ -527,6 +529,7 @@ function renderCardContents(opts: {
     overlaySegments,
     showFocusGuide,
     selectedSegment,
+    showCustomCursorArrow = true,
     is3DTexture,
   } = opts;
 
@@ -747,7 +750,7 @@ function renderCardContents(opts: {
         alpha: cursorAlpha,
       });
 
-      if (cursor.cursorStyle && cursor.cursorStyle !== 'system') {
+      if (showCustomCursorArrow && cursor.cursorStyle && cursor.cursorStyle !== 'system') {
         drawCustomCursorOnCanvas(
           ctx,
           cx,
@@ -912,6 +915,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     bgImageElement,
     showFocusGuide,
     selectedSegment,
+    showCustomCursorArrow = true,
   } = params;
 
   const resolvedCursorTime = cursorTime ?? currentTime;
@@ -983,6 +987,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
         overlaySegments,
         showFocusGuide,
         selectedSegment,
+        showCustomCursorArrow,
         is3DTexture: true,
       });
       offCtx.restore();
@@ -1050,6 +1055,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     overlaySegments,
     showFocusGuide,
     selectedSegment,
+    showCustomCursorArrow,
   });
 
   ctx.restore();

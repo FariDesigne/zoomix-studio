@@ -5,7 +5,6 @@ import {
   Crosshair,
   Volume2,
   VolumeX,
-  MousePointerClick,
   Circle,
   Square,
   RectangleHorizontal,
@@ -27,7 +26,6 @@ import {
   computeOverlayRectInCard,
   renderStudioFrame,
 } from '../utils/canvasRenderer';
-import { playClickSoundEffect } from '../utils/clickSound';
 import { computeCameraStateAtTime } from '../utils/easing';
 import { projectCardCornerToCanvas } from '../utils/perspective3d';
 import { getOutputDimensions } from '../utils/presets';
@@ -59,7 +57,6 @@ interface PreviewStageProps {
   cursor: CursorConfig;
   bgImageElement: HTMLImageElement | null;
   isPickingFocus: boolean;
-  isTracingCursor: boolean;
   videoFrameVersion: number;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   onTogglePlay: () => void;
@@ -68,8 +65,6 @@ interface PreviewStageProps {
   onToggleMute: () => void;
   onTogglePickFocus: () => void;
   onPickFocusCoordinates: (x: number, y: number) => void;
-  onToggleTraceCursor: () => void;
-  onTraceCursorPoint: (x: number, y: number, isClick: boolean) => void;
   onSelectOverlay: (id: string | null) => void;
   onUpdateOverlay: (id: string, patch: Partial<OverlayEffectSegment>) => void;
   onDeleteOverlay: (id: string) => void;
@@ -102,7 +97,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   cursor,
   bgImageElement,
   isPickingFocus,
-  isTracingCursor,
   videoFrameVersion,
   videoRef,
   onTogglePlay,
@@ -111,8 +105,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   onToggleMute,
   onTogglePickFocus,
   onPickFocusCoordinates,
-  onToggleTraceCursor,
-  onTraceCursorPoint,
   onSelectOverlay,
   onUpdateOverlay,
   onDeleteOverlay,
@@ -120,7 +112,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const stageViewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lastTraceEmitRef = useRef<number>(0);
   const [viewportBox, setViewportBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const focusDragRef = useRef<{
@@ -233,7 +224,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
 
     const showReticle =
       Boolean(selectedSegment) &&
-      !isTracingCursor &&
       (isPickingFocus || !isPlaying);
 
     renderStudioFrame({
@@ -254,6 +244,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       bgImageElement,
       showFocusGuide: showReticle,
       selectedSegment,
+      showCustomCursorArrow: source.origin === 'sample',
     });
   }, [
     dims.width,
@@ -268,7 +259,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     cursor,
     bgImageElement,
     isPickingFocus,
-    isTracingCursor,
     isPlaying,
     selectedSegment,
     videoFrameVersion,
@@ -365,17 +355,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (isTracingCursor) {
-      const target = mapClientToSource(e.clientX, e.clientY);
-      if (target) {
-        onTraceCursorPoint(target.x, target.y, true);
-        if (cursor.clickSound) {
-          playClickSoundEffect();
-        }
-      }
-      return;
-    }
-
     if (selectedSegment) {
       const info = getReticleScreenInfo();
       if (info) {
@@ -455,18 +434,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       return;
     }
 
-    if (isTracingCursor) {
-      if (!isPlaying && e.buttons !== 1) return;
-      const now = performance.now();
-      if (now - lastTraceEmitRef.current < 40) return;
-      lastTraceEmitRef.current = now;
-      const target = mapClientToSource(e.clientX, e.clientY);
-      if (target) {
-        onTraceCursorPoint(target.x, target.y, false);
-      }
-      return;
-    }
-
     if (!isPlaying && selectedSegment && !isPickingFocus) {
       const info = getReticleScreenInfo();
       if (info) {
@@ -497,7 +464,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     selectedOverlay &&
     !isPlaying &&
     !isPickingFocus &&
-    !isTracingCursor &&
     currentTime >= selectedOverlay.startTime &&
     currentTime <= selectedOverlay.endTime
       ? selectedOverlay
@@ -729,7 +695,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               onPointerCancel={handleCanvasPointerUp}
               onPointerLeave={() => setIsHoveringReticle(false)}
               className={`block w-full h-full rounded-lg shadow-2xl ring-1 ring-[#222733] touch-none ${
-                isPickingFocus || isTracingCursor
+                isPickingFocus
                   ? 'cursor-crosshair ring-2 ring-[#4F6EF7]'
                   : isHoveringReticle
                   ? 'cursor-grab active:cursor-grabbing'
@@ -878,10 +844,10 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             </div>
           )}
 
-          {(isPickingFocus || isTracingCursor) && (
+          {isPickingFocus && (
             <div className="absolute top-3 inset-x-0 flex justify-center pointer-events-none">
               <div className="bg-[#0E1118]/90 backdrop-blur-sm border border-[#4F6EF7]/60 text-[#E2E8F0] px-3.5 py-1.5 rounded-lg text-xs font-medium shadow-lg">
-                {isPickingFocus ? t.pickingFocusHint : t.tracingCursorHint}
+                {t.pickingFocusHint}
               </div>
             </div>
           )}
@@ -947,21 +913,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               className="w-8 h-8 rounded-lg bg-[#141822] hover:bg-[#1E2432] border border-[#222733] text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer"
             >
               {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            </button>
-          )}
-
-          {(isTracingCursor || !source.cursorTrack?.length) && (
-            <button
-              type="button"
-              onClick={onToggleTraceCursor}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isTracingCursor
-                  ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
-                  : 'bg-[#141822] hover:bg-[#1E2432] text-[#E2E8F0] border-[#222733]'
-              }`}
-            >
-              <MousePointerClick className="w-3.5 h-3.5" />
-              <span>{t.traceCursorBtn}</span>
             </button>
           )}
 

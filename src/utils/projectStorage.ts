@@ -126,6 +126,7 @@ export function generateProjectThumbnail(params: {
       cursorTrack: source.cursorTrack,
       bgImageElement,
       showFocusGuide: false,
+      showCustomCursorArrow: source.origin === 'sample',
     });
 
     return canvas.toDataURL('image/jpeg', 0.82);

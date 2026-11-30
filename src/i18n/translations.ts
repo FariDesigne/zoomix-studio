@@ -500,9 +500,9 @@ const ar: Translations = {
   cursorMergeHint:
     'يُبقي سهم الويندوز/النظام الأصلي كما هو ويضيف حوله فقط الهالة وتأثيرات النقر.',
   cursorAutoTransformDesktopHint:
-    'يعمل تلقائياً مثل Camtasia: عند بدء التسجيل يختفي سهم النظام ويتحول مؤشر حاسوبك فوراً إلى الشكل المختار هنا دون ظهور سهمين.',
+    'يعمل تلقائياً: عند بدء التسجيل يختفي سهم النظام ويتحول مؤشر حاسوبك فوراً إلى الشكل المختار هنا.',
   cursorAutoTransformWebHint:
-    'تنبيه: أنت تسجّل الآن من نسخة المتصفح (Web/PWA)، والمتصفح يمنع إخفاء أو تبديل مؤشر النظام خارج هذه الصفحة. لتحويل الماوس تلقائياً أثناء التسجيل مثل Camtasia، شغّل نسخة سطح المكتب (Windows .exe أو macOS .dmg).',
+    'تنبيه: أنت تسجّل الآن من نسخة المتصفح (Web/PWA)، والمتصفح يمنع إخفاء أو تبديل مؤشر النظام خارج هذه الصفحة. لتحويل الماوس تلقائياً أثناء التسجيل، شغّل نسخة سطح المكتب (Windows .exe أو macOS .dmg).',
   cursorAutoTrackedSummary: (count) =>
     `تم تسجيل حركة الماوس تلقائياً (${count} نقطة) — يمكنك تغيير شكل المؤشر أو حجمه أو تأثيراته أعلاه بحرية.`,
   cursorAutoTraceBtn: 'تتبع الماوس للفيديو المستورد',
@@ -788,7 +788,7 @@ const en: Translations = {
   cursorMergeHint:
     'Keeps your native OS pointer visible and renders only the halo, click ripples, and click sound.',
   cursorAutoTransformDesktopHint:
-    'Camtasia-style automatic switch: once recording starts, your OS pointer automatically turns into the selected style everywhere with zero double cursor.',
+    'Automatic switch: once recording starts, your OS pointer automatically turns into the selected style everywhere.',
   cursorAutoTransformWebHint:
     'Browsers restrict changing the OS cursor outside the tab; run Zoomix Studio Desktop (Windows .exe or macOS .dmg) for automatic global cursor transformation.',
   cursorAutoTrackedSummary: (count) =>

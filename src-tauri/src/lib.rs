@@ -64,18 +64,29 @@ mod platform_cursor {
         SPI_SETCURSORS,
     };
 
-    const CURSOR_IDS: [u32; 14] = [
-        32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650,
-        32651,
-    ];
-
     #[derive(Clone, Copy)]
     enum CursorKind {
         Arrow,
         Modern,
         Hand,
         Dot,
+        IBeam,
     }
+
+    #[derive(Clone, Copy)]
+    enum PointerRole {
+        Primary,
+        Hand,
+        IBeam,
+    }
+
+    const CURSOR_ROLE_SLOTS: [(u32, PointerRole); 5] = [
+        (32512, PointerRole::Primary), // OCR_NORMAL (Standard Arrow)
+        (32650, PointerRole::Primary), // OCR_APPSTARTING (Arrow + background activity)
+        (32516, PointerRole::Primary), // OCR_UP (Alternate vertical pointer)
+        (32649, PointerRole::Hand),    // OCR_HAND (Links & interactive buttons)
+        (32513, PointerRole::IBeam),   // OCR_IBEAM (Text hover & selection)
+    ];
 
     struct PresetStyle {
         fill: [u8; 4],
@@ -345,29 +356,37 @@ mod platform_cursor {
         dst[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 
-    fn render_custom_cursor_bitmap(cfg: &CursorConfigPayload) -> (usize, u32, u32, Vec<u8>) {
-        let style_id = cfg.cursor_style.as_deref().unwrap_or("arrow-dark-outline");
+    fn render_custom_cursor_bitmap(
+        cfg: &CursorConfigPayload,
+        role: PointerRole,
+    ) -> (usize, u32, u32, Vec<u8>) {
+        let style_id = cfg.cursor_style.as_deref().unwrap_or("arrow-black");
         let preset = preset_for_style(style_id);
         let mult = cfg.cursor_size.unwrap_or(2.0).clamp(0.8, 3.5) as f32;
+        let effective_kind = match role {
+            PointerRole::Primary => preset.kind,
+            PointerRole::Hand => CursorKind::Hand,
+            PointerRole::IBeam => CursorKind::IBeam,
+        };
 
         // Keep bitmap dimension a multiple of 16 so 1-bpp AND mask is strictly WORD-aligned
         let dim: usize = if mult > 2.1 { 96 } else { 64 };
         let mut pixels = vec![0u8; dim * dim * 4];
         let unit = mult * 1.15;
 
-        let (hx, hy) = match preset.kind {
+        let (hx, hy) = match effective_kind {
             CursorKind::Arrow | CursorKind::Modern => (3u32, 3u32),
             CursorKind::Hand => ((dim as f32 * 0.36).round() as u32, 3u32),
-            CursorKind::Dot => ((dim / 2) as u32, (dim / 2) as u32),
+            CursorKind::Dot | CursorKind::IBeam => ((dim / 2) as u32, (dim / 2) as u32),
         };
 
         let ox = hx as f32;
         let oy = hy as f32;
 
-        match preset.kind {
+        match effective_kind {
             CursorKind::Arrow | CursorKind::Modern => {
                 let s = 1.05 * unit;
-                let poly: Vec<(f32, f32)> = if matches!(preset.kind, CursorKind::Arrow) {
+                let poly: Vec<(f32, f32)> = if matches!(effective_kind, CursorKind::Arrow) {
                     vec![
                         (ox, oy),
                         (ox, oy + 17.0 * s),
@@ -444,16 +463,31 @@ mod platform_cursor {
                     (ox + 1.9 * s, oy + 7.2 * s),
                     (ox + 1.9 * s, oy + 1.8 * s),
                 ];
+                let hand_fill = if preset.fill[3] == 0 {
+                    rgba(15, 23, 42, 235)
+                } else {
+                    preset.fill
+                };
                 let stroke_half = (0.85 * s).max(1.0);
                 for y in 0..dim {
                     for x in 0..dim {
                         let px = x as f32 + 0.5;
                         let py = y as f32 + 0.5;
                         let idx = (y * dim + x) * 4;
+                        let sh_inside = point_in_poly(px - 1.1, py - 1.6, &poly);
+                        let sh_edge = dist_to_poly_edge(px - 1.1, py - 1.6, &poly);
+                        if sh_inside || sh_edge < stroke_half + 1.1 {
+                            let sh_cov = if sh_inside {
+                                0.26
+                            } else {
+                                (1.0 - (sh_edge - stroke_half) / 1.3).clamp(0.0, 1.0) * 0.22
+                            };
+                            blend_over(&mut pixels[idx..idx + 4], [0, 0, 0, 255], sh_cov);
+                        }
                         let inside = point_in_poly(px, py, &poly);
                         let edge_d = dist_to_poly_edge(px, py, &poly);
                         if inside {
-                            blend_over(&mut pixels[idx..idx + 4], preset.fill, 1.0);
+                            blend_over(&mut pixels[idx..idx + 4], hand_fill, 1.0);
                         }
                         if edge_d <= stroke_half + 0.75 {
                             let cov = (stroke_half + 0.75 - edge_d).clamp(0.0, 1.0);
@@ -503,13 +537,65 @@ mod platform_cursor {
                     }
                 }
             }
+            CursorKind::IBeam => {
+                let half_h = (9.5 * unit).min(dim as f32 * 0.38);
+                let stem_half_w = (1.15 * unit).max(1.2);
+                let serif_half_w = (4.8 * unit).min(dim as f32 * 0.24).max(stem_half_w + 1.5);
+                let serif_h = (2.1 * unit).max(1.8).min(half_h * 0.45);
+                let poly: Vec<(f32, f32)> = vec![
+                    (ox - serif_half_w, oy - half_h),
+                    (ox + serif_half_w, oy - half_h),
+                    (ox + serif_half_w, oy - half_h + serif_h),
+                    (ox + stem_half_w, oy - half_h + serif_h),
+                    (ox + stem_half_w, oy + half_h - serif_h),
+                    (ox + serif_half_w, oy + half_h - serif_h),
+                    (ox + serif_half_w, oy + half_h),
+                    (ox - serif_half_w, oy + half_h),
+                    (ox - serif_half_w, oy + half_h - serif_h),
+                    (ox - stem_half_w, oy + half_h - serif_h),
+                    (ox - stem_half_w, oy - half_h + serif_h),
+                    (ox - serif_half_w, oy - half_h + serif_h),
+                ];
+                let ibeam_fill = if preset.fill[3] == 0 {
+                    rgba(15, 23, 42, 240)
+                } else {
+                    preset.fill
+                };
+                let stroke_half = (0.75 * unit).clamp(0.85, 1.8);
+                for y in 0..dim {
+                    for x in 0..dim {
+                        let px = x as f32 + 0.5;
+                        let py = y as f32 + 0.5;
+                        let idx = (y * dim + x) * 4;
+                        let sh_inside = point_in_poly(px - 1.0, py - 1.4, &poly);
+                        let sh_edge = dist_to_poly_edge(px - 1.0, py - 1.4, &poly);
+                        if sh_inside || sh_edge < stroke_half + 1.1 {
+                            let sh_cov = if sh_inside {
+                                0.26
+                            } else {
+                                (1.0 - (sh_edge - stroke_half) / 1.3).clamp(0.0, 1.0) * 0.22
+                            };
+                            blend_over(&mut pixels[idx..idx + 4], [0, 0, 0, 255], sh_cov);
+                        }
+                        let inside = point_in_poly(px, py, &poly);
+                        let edge_d = dist_to_poly_edge(px, py, &poly);
+                        if inside {
+                            blend_over(&mut pixels[idx..idx + 4], ibeam_fill, 1.0);
+                        }
+                        if edge_d <= stroke_half + 0.7 {
+                            let cov = (stroke_half + 0.7 - edge_d).clamp(0.0, 1.0);
+                            blend_over(&mut pixels[idx..idx + 4], preset.stroke, cov);
+                        }
+                    }
+                }
+            }
         }
 
         (dim, hx, hy, pixels)
     }
 
-    unsafe fn create_custom_hcursor(cfg: &CursorConfigPayload) -> HCURSOR {
-        let (dim, hx, hy, bgra) = render_custom_cursor_bitmap(cfg);
+    unsafe fn create_custom_hcursor(cfg: &CursorConfigPayload, role: PointerRole) -> HCURSOR {
+        let (dim, hx, hy, bgra) = render_custom_cursor_bitmap(cfg, role);
         let mask_bytes = vec![0u8; (dim / 8) * dim];
         let h_mask = CreateBitmap(
             dim as i32,
@@ -556,8 +642,8 @@ mod platform_cursor {
             // Reset to defaults first so every cursor slot starts clean
             SystemParametersInfoW(SPI_SETCURSORS, 0, std::ptr::null_mut(), 0);
             let mut applied_any = false;
-            for id in CURSOR_IDS {
-                let h_cur = create_custom_hcursor(c);
+            for (id, role) in CURSOR_ROLE_SLOTS {
+                let h_cur = create_custom_hcursor(c, role);
                 if !h_cur.is_null() {
                     if SetSystemCursor(h_cur, id) != 0 {
                         applied_any = true;
