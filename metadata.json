@@ -1,6 +1,6 @@
 {
-  "name": "Kadr Studio",
-  "description": "Bilingual screen recording studio with smooth zoom keyframes, frame styling, and watermark-free canvas export.",
+  "name": "Zoomix Studio",
+  "description": "Bilingual screen recording studio with smooth zoom keyframes, 3D perspective motion, callouts, zoom transitions, and watermark-free canvas export.",
   "requestFramePermissions": ["display-capture", "microphone"],
   "majorCapabilities": []
 }

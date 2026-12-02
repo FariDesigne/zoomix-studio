@@ -72,16 +72,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const isDurationTrimmed = !isPro && effectiveDur > 60;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-      <div className="w-full max-w-lg bg-[#12151E] border border-[#252B3B] rounded-xl p-6 space-y-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 dark:bg-black/75 backdrop-blur-xs p-4">
+      <div className="w-full max-w-lg bg-[#F7F5F0] dark:bg-[#12151E] border border-[#D3CDC1] dark:border-[#252B3B] rounded-xl p-6 space-y-5 shadow-2xl">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="text-lg font-bold text-[#F1F3F8]">{t.exportModalTitle}</h2>
+          <h2 className="text-lg font-bold text-[#1A1C20] dark:text-[#F1F3F8]">{t.exportModalTitle}</h2>
           {!isExporting && (
             <button
               type="button"
               onClick={onClose}
               aria-label={t.closeBtn}
-              className="p-1.5 text-[#98A2B8] hover:text-[#F1F3F8] rounded-lg hover:bg-[#1B202C] cursor-pointer"
+              className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] rounded-lg hover:bg-[#EAE6DD] dark:hover:bg-[#1B202C] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -92,13 +92,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         {isExporting ? (
           <div className="py-5 space-y-4">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[#F1F3F8]">{t.exportingProgress(progress)}</span>
-              <span className="font-mono-tabular text-[#98A2B8]">
+              <span className="font-medium text-[#1A1C20] dark:text-[#F1F3F8]">{t.exportingProgress(progress)}</span>
+              <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
                 {t.exportTimeRemaining(remainingSeconds)}
               </span>
             </div>
 
-            <div className="h-2.5 w-full bg-[#0B0D12] border border-[#222733] rounded-full overflow-hidden">
+            <div className="h-2.5 w-full bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-full overflow-hidden">
               <div
                 className="h-full bg-[#4F6EF7] transition-all duration-150"
                 style={{ width: `${progress}%` }}
@@ -109,7 +109,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={onCancelExport}
-                className="px-4 py-2 text-xs font-medium text-[#CBD5E1] bg-[#1B202C] hover:bg-[#252B3B] rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#1A1C20] dark:text-[#CBD5E1] bg-[#EAE6DD] dark:bg-[#1B202C] hover:bg-[#DFDAD0] dark:hover:bg-[#252B3B] border border-[#D3CDC1] dark:border-transparent rounded-lg transition-colors cursor-pointer"
               >
                 {t.cancelExportBtn}
               </button>
@@ -117,11 +117,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
         ) : exportedUrl ? (
           <div className="py-4 space-y-5">
-            <div className="flex items-center gap-3 p-4 rounded-lg bg-[#16A34A]/10 border border-[#16A34A]/30">
-              <CheckCircle2 className="w-5 h-5 text-[#4ADE80] shrink-0" />
+            <div className="flex items-center gap-3 p-4 rounded-lg bg-[#D1FAE5] dark:bg-[#16A34A]/10 border border-[#6EE7B7] dark:border-[#16A34A]/30">
+              <CheckCircle2 className="w-5 h-5 text-[#047857] dark:text-[#4ADE80] shrink-0" />
               <div>
-                <p className="text-sm font-semibold text-[#F1F3F8]">{t.exportCompleteTitle}</p>
-                <p className="text-xs font-mono-tabular text-[#98A2B8] mt-0.5">
+                <p className="text-sm font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">{t.exportCompleteTitle}</p>
+                <p className="text-xs font-mono-tabular text-[#4A4F5A] dark:text-[#98A2B8] mt-0.5">
                   {exportedFilename} · {outDims.width} × {outDims.height}
                 </p>
               </div>
@@ -131,7 +131,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-medium text-[#98A2B8] hover:text-[#F1F3F8] cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] cursor-pointer"
               >
                 {t.closeBtn}
               </button>
@@ -150,12 +150,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             {/* Resolution */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#CBD5E1]">{t.exportResolutionLabel}</span>
-                <span className="font-mono-tabular text-[#98A2B8]">
+                <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">{t.exportResolutionLabel}</span>
+                <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
                   {outDims.width} × {outDims.height}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#0B0D12] border border-[#222733] rounded-lg">
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-lg">
                 {(
                   [
                     { id: '720p', label: '720p HD' },
@@ -177,16 +177,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       }}
                       className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 text-xs font-mono-tabular rounded-md transition-colors cursor-pointer ${
                         !isLocked && effectiveResolution === res.id
-                          ? 'bg-[#1B202C] text-[#F1F3F8] font-semibold'
+                          ? 'bg-[#F7F5F0] dark:bg-[#1B202C] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
                           : isLocked
-                          ? 'text-[#98A2B8] hover:text-[#FDE68A] hover:bg-[#161B26]'
-                          : 'text-[#7E889F] hover:text-[#CBD5E1]'
+                          ? 'text-[#5F6570] dark:text-[#98A2B8] hover:text-[#92400E] dark:hover:text-[#FDE68A] hover:bg-[#DFDAD0] dark:hover:bg-[#161B26]'
+                          : 'text-[#646973] dark:text-[#7E889F] hover:text-[#1A1C20] dark:hover:text-[#CBD5E1]'
                       }`}
                     >
-                      {isLocked && <Lock className="w-3 h-3 text-[#FBBF24] shrink-0" />}
+                      {isLocked && <Lock className="w-3 h-3 text-[#B45309] dark:text-[#FBBF24] shrink-0" />}
                       <span className="truncate">{res.label}</span>
                       {isLocked && (
-                        <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30 shrink-0">
+                        <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-[#FEF3C7] dark:bg-[#F59E0B]/15 text-[#92400E] dark:text-[#FBBF24] border border-[#FCD34D] dark:border-[#F59E0B]/30 shrink-0">
                           {t.proBadge}
                         </span>
                       )}
@@ -199,8 +199,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             {/* Frame Rate & Format */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-[#CBD5E1]">{t.exportFpsLabel}</span>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0D12] border border-[#222733] rounded-lg">
+                <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.exportFpsLabel}</span>
+                <div className="grid grid-cols-3 gap-1 p-1 bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-lg">
                   {([30, 60, 120] as const).map((val) => {
                     const isLocked = !isPro && val !== 30;
                     return (
@@ -216,16 +216,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         }}
                         className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                           !isLocked && effectiveFps === val
-                            ? 'bg-[#1B202C] text-[#F1F3F8] font-semibold'
+                            ? 'bg-[#F7F5F0] dark:bg-[#1B202C] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
                             : isLocked
-                            ? 'text-[#98A2B8] hover:text-[#FDE68A] hover:bg-[#161B26]'
-                            : 'text-[#7E889F] hover:text-[#CBD5E1]'
+                            ? 'text-[#5F6570] dark:text-[#98A2B8] hover:text-[#92400E] dark:hover:text-[#FDE68A] hover:bg-[#DFDAD0] dark:hover:bg-[#161B26]'
+                            : 'text-[#646973] dark:text-[#7E889F] hover:text-[#1A1C20] dark:hover:text-[#CBD5E1]'
                         }`}
                       >
-                        {isLocked && <Lock className="w-2.5 h-2.5 text-[#FBBF24] shrink-0" />}
+                        {isLocked && <Lock className="w-2.5 h-2.5 text-[#B45309] dark:text-[#FBBF24] shrink-0" />}
                         <span>{val}</span>
                         {isLocked && (
-                          <span className="text-[8px] font-bold px-0.5 rounded bg-[#F59E0B]/15 text-[#FBBF24]">
+                          <span className="text-[8px] font-bold px-0.5 rounded bg-[#FEF3C7] dark:bg-[#F59E0B]/15 text-[#92400E] dark:text-[#FBBF24]">
                             {t.proBadge}
                           </span>
                         )}
@@ -236,13 +236,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
 
               <label className="space-y-1.5">
-                <span className="block text-xs font-medium text-[#CBD5E1]">
+                <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                   {t.exportFormatLabel}
                 </span>
                 <select
                   value={codecId}
                   onChange={(e) => setCodecId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-[#0B0D12] border border-[#222733] rounded-lg text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
+                  className="w-full px-3 py-2 text-xs bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-lg text-[#1A1C20] dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
                 >
                   {codecOptions.map((opt) => (
                     <option key={opt.id} value={opt.id} disabled={!opt.supported}>
@@ -255,7 +255,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
             {/* Free Trial Notices */}
             {!isPro && (
-              <div className="p-3 rounded-lg bg-[#F59E0B]/10 border border-[#F59E0B]/30 space-y-2 text-xs text-[#FDE68A]">
+              <div className="p-3 rounded-lg bg-[#FEF3C7] dark:bg-[#F59E0B]/10 border border-[#FCD34D] dark:border-[#F59E0B]/30 space-y-2 text-xs text-[#92400E] dark:text-[#FDE68A]">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 leading-relaxed">
                     <p>{t.exportWatermarkNote}</p>
@@ -264,7 +264,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onRequirePro(t.exportFullDurationFeature)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 border border-[#F59E0B]/40 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold bg-[#FDE68A] hover:bg-[#FCD34D] dark:bg-[#F59E0B]/20 dark:hover:bg-[#F59E0B]/30 border border-[#F59E0B]/50 dark:border-[#F59E0B]/40 text-[#78350F] dark:text-[#FDE68A] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <KeyRound className="w-3 h-3" />
                     <span>{t.activateFullBtn}</span>
@@ -275,23 +275,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
             {/* Browser compatibility notices */}
             {mp4Unsupported && (
-              <div className="flex items-start gap-2 p-3 rounded-lg bg-[#D97706]/10 border border-[#D97706]/30 text-xs text-[#FCD34D] leading-relaxed">
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-[#FEF3C7] dark:bg-[#D97706]/10 border border-[#FCD34D] dark:border-[#D97706]/30 text-xs text-[#92400E] dark:text-[#FCD34D] leading-relaxed">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{t.exportBrowserSupportWarning}</span>
               </div>
             )}
 
             {!source.hasAudio && (
-              <p className="text-xs text-[#7E889F]">{t.exportAudioMissingWarning}</p>
+              <p className="text-xs text-[#5F6570] dark:text-[#7E889F]">{t.exportAudioMissingWarning}</p>
             )}
 
             {exportError && (
-              <div className="p-3 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/30 text-xs text-[#FCA5A5]">
+              <div className="p-3 rounded-lg bg-[#FEE2E2] dark:bg-[#DC2626]/10 border border-[#FCA5A5] dark:border-[#DC2626]/30 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">
                 {t.exportFailedError}
               </div>
             )}
 
-            <div className="pt-3 border-t border-[#1E2330] flex items-center justify-end gap-3">
+            <div className="pt-3 border-t border-[#DDD8CE] dark:border-[#1E2330] flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() =>

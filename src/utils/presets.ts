@@ -1,4 +1,12 @@
-import { AspectRatioPreset, BackgroundConfig, CursorConfig, FrameConfig, GradientPreset } from '../types/studio';
+import {
+  AspectRatioPreset,
+  AudioConfig,
+  BackgroundConfig,
+  CursorConfig,
+  FrameConfig,
+  GradientPreset,
+  ShortcutMap,
+} from '../types/studio';
 
 export const GRADIENT_PRESETS: GradientPreset[] = [
   {
@@ -94,6 +102,8 @@ export const DEFAULT_FRAME_CONFIG: FrameConfig = {
   padding: 0.09,
   borderRadius: 18,
   shadowIntensity: 0.65,
+  shadowOffsetX: 0,
+  shadowOffsetY: 0.5,
   showWindowBar: true,
   windowBarTheme: 'dark',
   freeScale: 1,
@@ -124,6 +134,56 @@ export const DEFAULT_CURSOR_CONFIG: CursorConfig = {
   spotlightSize: 28,
   spotlightOpacity: 0.75,
 };
+
+export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
+  sourceVolume: 1,
+  fadeInDuration: 0,
+  fadeOutDuration: 0,
+  bgmUrl: null,
+  bgmName: null,
+  bgmVolume: 0.25,
+  bgmReplaceOriginal: false,
+  bgmLoop: true,
+};
+
+export const DEFAULT_SHORTCUTS: ShortcutMap = {
+  playPause: 'Space',
+  splitClip: 'KeyS',
+  addZoom: 'KeyZ',
+  prevFrame: 'ArrowLeft',
+  nextFrame: 'ArrowRight',
+  toggleMute: 'KeyM',
+  toggleFullscreen: 'KeyF',
+};
+
+export function formatShortcutCode(code: string): string {
+  if (!code) return '—';
+  if (code === 'Space') return 'Space';
+  if (code === 'ArrowLeft') return '←';
+  if (code === 'ArrowRight') return '→';
+  if (code === 'ArrowUp') return '↑';
+  if (code === 'ArrowDown') return '↓';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return code.replace('Numpad', 'Num');
+  return code;
+}
+
+export function getAudioFadeMultiplier(
+  time: number,
+  totalDuration: number,
+  fadeInDuration: number,
+  fadeOutDuration: number
+): number {
+  let mult = 1;
+  if (fadeInDuration > 0.02 && time < fadeInDuration) {
+    mult = Math.min(mult, Math.max(0, time / fadeInDuration));
+  }
+  if (fadeOutDuration > 0.02 && totalDuration > 0.05 && time > totalDuration - fadeOutDuration) {
+    mult = Math.min(mult, Math.max(0, (totalDuration - time) / fadeOutDuration));
+  }
+  return Math.max(0, Math.min(1, mult));
+}
 
 export function getOutputDimensions(
   aspectRatio: AspectRatioPreset,
@@ -161,13 +221,18 @@ export function getOutputDimensions(
         width = Math.min(3840, safeSrcW);
         height = Math.round((width * safeSrcH) / safeSrcW);
       } else {
-        const baseLongEdge = resolutionTier === '720p' ? 1280 : 1920;
         if (safeSrcW >= safeSrcH) {
-          width = baseLongEdge;
-          height = Math.round((baseLongEdge * safeSrcH) / safeSrcW);
+          const maxW = resolutionTier === '720p' ? 1280 : 1920;
+          const maxH = resolutionTier === '720p' ? 720 : 1080;
+          const ratio = Math.min(maxW / safeSrcW, maxH / safeSrcH);
+          width = Math.round(safeSrcW * ratio);
+          height = Math.round(safeSrcH * ratio);
         } else {
-          height = baseLongEdge;
-          width = Math.round((baseLongEdge * safeSrcW) / safeSrcH);
+          const maxW = resolutionTier === '720p' ? 720 : 1080;
+          const maxH = resolutionTier === '720p' ? 1280 : 1920;
+          const ratio = Math.min(maxW / safeSrcW, maxH / safeSrcH);
+          width = Math.round(safeSrcW * ratio);
+          height = Math.round(safeSrcH * ratio);
         }
       }
       // Ensure even dimensions for video encoders

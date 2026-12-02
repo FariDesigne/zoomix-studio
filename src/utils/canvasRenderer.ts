@@ -1,11 +1,15 @@
 import {
   BackgroundConfig,
+  CalloutLayer,
   CursorConfig,
   CursorPoint,
   FrameConfig,
+  MediaOverlayLayer,
   OverlayEffectSegment,
   OverlayShapeType,
+  VideoClipSegment,
   ZoomSegment,
+  ZoomTransitionType,
 } from '../types/studio';
 import {
   CameraState,
@@ -20,6 +24,7 @@ import {
   unprojectCanvasPointToCardLocal,
 } from './perspective3d';
 import { GRADIENT_PRESETS } from './presets';
+import { buildEditedClipSpans, getEditedDuration } from './timelineClips';
 
 export interface RenderFrameParams {
   ctx: CanvasRenderingContext2D;
@@ -31,12 +36,16 @@ export interface RenderFrameParams {
   currentTime: number;
   cursorTime?: number;
   zoomSegments: ZoomSegment[];
+  clipSegments?: VideoClipSegment[];
   overlaySegments?: OverlayEffectSegment[];
+  calloutLayers?: CalloutLayer[];
   background: BackgroundConfig;
   frame: FrameConfig;
   cursor: CursorConfig;
   cursorTrack?: CursorPoint[];
   bgImageElement?: HTMLImageElement | null;
+  mediaOverlays?: MediaOverlayLayer[];
+  mediaOverlayDrawables?: Record<string, HTMLImageElement | HTMLVideoElement | null>;
   showFocusGuide?: boolean;
   selectedSegment?: ZoomSegment | null;
   showCustomCursorArrow?: boolean;
@@ -66,6 +75,29 @@ export function computeOverlayRectInCard(
       ? Math.max(4, seg.width * drawW)
       : Math.max(4, seg.width * minSide);
   const h = seg.shape === 'rectangle' ? Math.max(4, seg.height * drawH) : w;
+  return {
+    cx,
+    cy,
+    x: cx - w / 2,
+    y: cy - h / 2,
+    w,
+    h,
+  };
+}
+
+export function computeMediaOverlayRect(
+  layer: MediaOverlayLayer,
+  canvasWidth: number,
+  canvasHeight: number
+): OverlayRect {
+  const minSide = Math.min(canvasWidth, canvasHeight);
+  const w = Math.max(12, layer.size * minSide);
+  const h =
+    layer.shape === 'rectangle'
+      ? Math.max(12, w * (layer.rectAspect ?? 0.625))
+      : w;
+  const cx = layer.x * canvasWidth;
+  const cy = layer.y * canvasHeight;
   return {
     cx,
     cy,
@@ -112,6 +144,9 @@ export interface CardLayout {
 
 let sharedCardCanvas: HTMLCanvasElement | null = null;
 let sharedOverlayCanvas: HTMLCanvasElement | null = null;
+let sharedBlurBaseCanvas: HTMLCanvasElement | null = null;
+let sharedBlurPaddedCanvas: HTMLCanvasElement | null = null;
+let sharedBlurOutCanvas: HTMLCanvasElement | null = null;
 
 function getOffscreenCardCanvas(width: number, height: number): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
@@ -139,6 +174,98 @@ function getScratchOverlayCanvas(width: number, height: number): HTMLCanvasEleme
     sharedOverlayCanvas.height = targetH;
   }
   return sharedOverlayCanvas;
+}
+
+function ensureSizedCanvas(
+  existing: HTMLCanvasElement | null,
+  width: number,
+  height: number
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = existing || document.createElement('canvas');
+  const w = Math.max(2, Math.round(width));
+  const h = Math.max(2, Math.round(height));
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  return c;
+}
+
+function buildBlurredVideoBuffer(
+  video: HTMLVideoElement | HTMLCanvasElement,
+  layout: CardLayout,
+  intensityPx: number
+): HTMLCanvasElement | null {
+  if (intensityPx <= 0.05) return null;
+
+  const downScale = Math.max(0.065, 1 / (1 + intensityPx * 0.22));
+  const downW = Math.max(12, Math.round(layout.videoW * downScale));
+  const downH = Math.max(8, Math.round(layout.videoH * downScale));
+  const localBlur = Math.max(0.6, Math.min(18, intensityPx * 0.28 + 0.5));
+  const pad = Math.max(2, Math.ceil(localBlur * 1.5));
+
+  sharedBlurBaseCanvas = ensureSizedCanvas(sharedBlurBaseCanvas, downW, downH);
+  sharedBlurPaddedCanvas = ensureSizedCanvas(
+    sharedBlurPaddedCanvas,
+    downW + pad * 2,
+    downH + pad * 2
+  );
+  sharedBlurOutCanvas = ensureSizedCanvas(sharedBlurOutCanvas, downW, downH);
+
+  const baseCtx = sharedBlurBaseCanvas?.getContext('2d');
+  const padCtx = sharedBlurPaddedCanvas?.getContext('2d');
+  const outCtx = sharedBlurOutCanvas?.getContext('2d');
+  if (
+    !sharedBlurBaseCanvas ||
+    !sharedBlurPaddedCanvas ||
+    !sharedBlurOutCanvas ||
+    !baseCtx ||
+    !padCtx ||
+    !outCtx
+  ) {
+    return null;
+  }
+
+  // 1. Draw the zoomed/positioned video into a downsampled base buffer
+  baseCtx.save();
+  baseCtx.clearRect(0, 0, downW, downH);
+  baseCtx.imageSmoothingEnabled = true;
+  baseCtx.imageSmoothingQuality = 'high';
+  drawTrimmedVideo(
+    baseCtx,
+    video,
+    (layout.drawX - layout.videoX) * downScale,
+    (layout.drawY - layout.videoY) * downScale,
+    layout.drawW * downScale,
+    layout.drawH * downScale
+  );
+  baseCtx.restore();
+
+  // 2. Clamp-pad all 4 borders so Gaussian blur never samples transparency at card edges
+  const pw = downW + pad * 2;
+  const ph = downH + pad * 2;
+  padCtx.save();
+  padCtx.clearRect(0, 0, pw, ph);
+  padCtx.drawImage(sharedBlurBaseCanvas, 0, 0, downW, downH, 0, 0, pw, ph);
+  padCtx.drawImage(sharedBlurBaseCanvas, 0, 0, downW, 1, pad, 0, downW, pad);
+  padCtx.drawImage(sharedBlurBaseCanvas, 0, downH - 1, downW, 1, pad, pad + downH, downW, pad);
+  padCtx.drawImage(sharedBlurBaseCanvas, 0, 0, 1, downH, 0, pad, pad, downH);
+  padCtx.drawImage(sharedBlurBaseCanvas, downW - 1, 0, 1, downH, pad + downW, pad, pad, downH);
+  padCtx.drawImage(sharedBlurBaseCanvas, 0, 0, downW, downH, pad, pad, downW, downH);
+  padCtx.restore();
+
+  // 3. Apply clean Gaussian blur on the padded buffer into the output buffer
+  outCtx.save();
+  outCtx.clearRect(0, 0, downW, downH);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.filter = `blur(${localBlur.toFixed(1)}px)`;
+  outCtx.drawImage(sharedBlurPaddedCanvas, -pad, -pad);
+  outCtx.filter = 'none';
+  outCtx.restore();
+
+  return sharedBlurOutCanvas;
 }
 
 export function computeCardLayout(
@@ -170,22 +297,16 @@ export function computeCardLayout(
 
   const outerScale = Math.max(0.5, cardScale);
 
-  const baseVideoW = Math.round(safeSrcW * fitRatio * outerScale);
-  const baseVideoH = Math.round(safeSrcH * fitRatio * outerScale);
-  const baseBarHeight = frame.showWindowBar
-    ? Math.max(14, Math.round(minDim * 0.03 * outerScale))
-    : 0;
+  const baseVideoW = safeSrcW * fitRatio * outerScale;
+  const baseVideoH = safeSrcH * fitRatio * outerScale;
+  const baseBarHeight = frame.showWindowBar ? minDim * 0.03 * outerScale : 0;
 
   const cardW = baseVideoW;
   const cardH = baseVideoH + baseBarHeight;
 
-  // Keep the focused region (1 / scale) visible inside the canvas when cardScale overflows
-  const visibleCardW = Math.min(baseVideoW, canvasWidth);
-  const visibleCardH = Math.min(baseVideoH, canvasHeight);
-  const fitScaleX = (visibleCardW / Math.max(1, baseVideoW)) * scale;
-  const fitScaleY = (visibleCardH / Math.max(1, baseVideoH)) * scale;
-  const effectiveScale =
-    scale <= 1 ? scale : Math.max(1, Math.min(scale, fitScaleX, fitScaleY));
+  // Keep inner zoom & focus strictly invariant to cardScale so growing/shrinking the frame
+  // never mutates the video crop or snaps focus coordinates at viewport thresholds.
+  const effectiveScale = scale;
 
   // Frame tab zoom stays strictly inside the outer rounded card:
   // - < 1x shrinks the entire window (video + top window bar together) inside the frosted glass card
@@ -234,28 +355,16 @@ export function computeCardLayout(
     Math.min(0, videoH * 0.5 - effFocusY * drawH + panInViewportY * (slackY * 0.5))
   );
 
-  // Track the active focus coordinate in the canvas when cardScale overflows the viewport
-  const focusInCardX = relWinX + relDrawX + effFocusX * drawW;
-  const focusInCardY = relWinY + barHeight + relDrawY + effFocusY * drawH;
-
-  let trackedCardX = (canvasWidth - cardW) / 2;
-  if (cardW > canvasWidth) {
-    const desiredCardX = canvasWidth * 0.5 - focusInCardX;
-    trackedCardX = Math.max(canvasWidth - cardW, Math.min(0, desiredCardX));
-  }
-
-  let trackedCardY = (canvasHeight - cardH) / 2;
-  if (cardH > canvasHeight) {
-    const desiredCardY = canvasHeight * 0.5 - focusInCardY;
-    trackedCardY = Math.max(canvasHeight - cardH, Math.min(0, desiredCardY));
-  }
-
-  const panSpanX = Math.max(canvasWidth * 0.65, cardW * 0.45);
-  const panSpanY = Math.max(canvasHeight * 0.65, cardH * 0.45);
+  // Anchor card steadily around its center + explicit user pan offsets so increasing/decreasing
+  // cardScale never triggers sudden horizontal/vertical jumps when crossing canvas boundaries.
+  const baseCardX = (canvasWidth - cardW) / 2;
+  const baseCardY = (canvasHeight - cardH) / 2;
+  const panSpanX = canvasWidth * 0.75;
+  const panSpanY = canvasHeight * 0.75;
   const panOffsetX = cardOffsetX * panSpanX;
   const panOffsetY = cardOffsetY * panSpanY;
-  const cardX = Math.round(trackedCardX + panOffsetX);
-  const cardY = Math.round(trackedCardY + panOffsetY);
+  const cardX = baseCardX + panOffsetX;
+  const cardY = baseCardY + panOffsetY;
   const videoX = cardX + relWinX;
   const videoY = cardY + relWinY + barHeight;
   const drawX = videoX + relDrawX;
@@ -348,16 +457,16 @@ function traceRoundedRectSubpath(
   h: number,
   r: number
 ) {
-  const radius = Math.min(r, w / 2, h / 2);
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (radius <= 0.01) {
+    ctx.rect(x, y, w, h);
+    return;
+  }
   ctx.moveTo(x + radius, y);
-  ctx.lineTo(x + w - radius, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-  ctx.lineTo(x + w, y + h - radius);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-  ctx.lineTo(x + radius, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-  ctx.lineTo(x, y + radius);
-  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
 }
 
@@ -378,11 +487,17 @@ function drawStudioBackgroundLayer(
   canvasWidth: number,
   canvasHeight: number,
   background: BackgroundConfig,
-  bgImageElement?: HTMLImageElement | null
+  bgImageElement?: HTMLImageElement | null,
+  bounds?: { x: number; y: number; w: number; h: number }
 ) {
+  const bx = bounds?.x ?? 0;
+  const by = bounds?.y ?? 0;
+  const bw = bounds?.w ?? canvasWidth;
+  const bh = bounds?.h ?? canvasHeight;
+
   if (background.type === 'solid') {
     ctx.fillStyle = background.solidColor;
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+    ctx.fillRect(bx, by, bw, bh);
   } else if (
     background.type === 'image' &&
     bgImageElement &&
@@ -391,11 +506,11 @@ function drawStudioBackgroundLayer(
   ) {
     const imgW = bgImageElement.naturalWidth;
     const imgH = bgImageElement.naturalHeight;
-    const coverScale = Math.max(canvasWidth / imgW, canvasHeight / imgH);
+    const coverScale = Math.max(bw / imgW, bh / imgH);
     const drawImgW = imgW * coverScale;
     const drawImgH = imgH * coverScale;
-    const drawImgX = (canvasWidth - drawImgW) / 2;
-    const drawImgY = (canvasHeight - drawImgH) / 2;
+    const drawImgX = bx + (bw - drawImgW) / 2;
+    const drawImgY = by + (bh - drawImgH) / 2;
 
     ctx.save();
     if (background.imageBlur > 0) {
@@ -414,26 +529,28 @@ function drawStudioBackgroundLayer(
 
     if (background.imageDim > 0) {
       ctx.fillStyle = `rgba(6, 8, 12, ${background.imageDim})`;
-      ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+      ctx.fillRect(bx, by, bw, bh);
     }
   } else {
     const preset =
       GRADIENT_PRESETS.find((g) => g.id === background.gradientId) || GRADIENT_PRESETS[0];
     const rad = (preset.angle * Math.PI) / 180;
-    const halfW = canvasWidth / 2;
-    const halfH = canvasHeight / 2;
+    const halfW = bw / 2;
+    const halfH = bh / 2;
+    const cx = bx + halfW;
+    const cy = by + halfH;
     const dist = Math.hypot(halfW, halfH);
-    const x0 = halfW - Math.cos(rad) * dist;
-    const y0 = halfH - Math.sin(rad) * dist;
-    const x1 = halfW + Math.cos(rad) * dist;
-    const y1 = halfH + Math.sin(rad) * dist;
+    const x0 = cx - Math.cos(rad) * dist;
+    const y0 = cy - Math.sin(rad) * dist;
+    const x1 = cx + Math.cos(rad) * dist;
+    const y1 = cy + Math.sin(rad) * dist;
 
     const grad = ctx.createLinearGradient(x0, y0, x1, y1);
     for (const stop of preset.stops) {
       grad.addColorStop(stop.offset, stop.color);
     }
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+    ctx.fillRect(bx, by, bw, bh);
   }
 }
 
@@ -474,18 +591,440 @@ function drawTrimmedVideo(
   }
 }
 
-function computeOverlayFade(seg: OverlayEffectSegment, time: number): number {
-  if (time < seg.startTime || time > seg.endTime) return 0;
-  const dur = Math.max(0.05, seg.endTime - seg.startTime);
-  const fade = Math.min(seg.transitionDuration ?? 0.25, dur * 0.45);
+function computeTimedFade(
+  startTime: number,
+  endTime: number,
+  transitionDuration: number | undefined,
+  time: number
+): number {
+  if (time < startTime || time > endTime) return 0;
+  const dur = Math.max(0.05, endTime - startTime);
+  const fade = Math.min(transitionDuration ?? 0.25, dur * 0.45);
   if (fade <= 0.01) return 1;
-  if (time < seg.startTime + fade) {
-    return Math.max(0, Math.min(1, (time - seg.startTime) / fade));
+  if (time < startTime + fade) {
+    return Math.max(0, Math.min(1, (time - startTime) / fade));
   }
-  if (time > seg.endTime - fade) {
-    return Math.max(0, Math.min(1, (seg.endTime - time) / fade));
+  if (time > endTime - fade) {
+    return Math.max(0, Math.min(1, (endTime - time) / fade));
   }
   return 1;
+}
+
+function computeOverlayFade(seg: OverlayEffectSegment, time: number): number {
+  return computeTimedFade(seg.startTime, seg.endTime, seg.transitionDuration, time);
+}
+
+export interface ZoomTransitionState {
+  scaleMultiplier: number;
+  offsetX: number;
+  offsetY: number;
+  rotateX: number;
+  rotateY: number;
+  rotateZ: number;
+  perspective: number;
+  opacity: number;
+  blurPx: number;
+}
+
+const NEUTRAL_TRANSITION: ZoomTransitionState = {
+  scaleMultiplier: 1,
+  offsetX: 0,
+  offsetY: 0,
+  rotateX: 0,
+  rotateY: 0,
+  rotateZ: 0,
+  perspective: 0,
+  opacity: 1,
+  blurPx: 0,
+};
+
+function easeInOutQuad(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+}
+
+function evaluateTransitionEffect(
+  type: ZoomTransitionType,
+  direction: 'in' | 'out',
+  intensity: number // 0 = settled, 1 = peak at boundary
+): ZoomTransitionState {
+  if (type === 'none' || intensity <= 0.002) return NEUTRAL_TRANSITION;
+  const u = easeInOutQuad(intensity);
+
+  switch (type) {
+    case 'zoom-in-punch': {
+      const scaleMultiplier = direction === 'in' ? 1 - 0.28 * u : 1 + 0.38 * u;
+      return {
+        ...NEUTRAL_TRANSITION,
+        scaleMultiplier,
+        opacity: Math.max(0, 1 - Math.pow(u, 1.1)),
+        blurPx: u * 4,
+      };
+    }
+    case 'zoom-out-reveal': {
+      const scaleMultiplier = direction === 'in' ? 1 + 0.52 * u : 1 - 0.24 * u;
+      return {
+        ...NEUTRAL_TRANSITION,
+        scaleMultiplier,
+        opacity: Math.max(0, 1 - Math.pow(u, 1.1)),
+        blurPx: u * 3.5,
+      };
+    }
+    case 'zoom-whip-pan': {
+      const slideDir = direction === 'in' ? 1 : -1;
+      return {
+        ...NEUTRAL_TRANSITION,
+        scaleMultiplier: 1 + 0.24 * u,
+        offsetX: slideDir * 0.34 * u,
+        opacity: Math.max(0, 1 - Math.pow(u, 1.25)),
+        blurPx: u * 14,
+      };
+    }
+    case 'zoom-tilt-spin': {
+      const dir = direction === 'in' ? 1 : -1;
+      return {
+        ...NEUTRAL_TRANSITION,
+        scaleMultiplier: 1 + 0.3 * u,
+        rotateX: 7 * u,
+        rotateY: dir * 20 * u,
+        rotateZ: dir * 6.5 * u,
+        perspective: 0.72,
+        opacity: Math.max(0, 1 - Math.pow(u, 1.15)),
+        blurPx: u * 4,
+      };
+    }
+    case 'zoom-portal-blur': {
+      return {
+        ...NEUTRAL_TRANSITION,
+        scaleMultiplier: 1 + 0.46 * u,
+        opacity: Math.max(0, 1 - Math.pow(u, 1.1)),
+        blurPx: u * 22,
+      };
+    }
+    default:
+      return NEUTRAL_TRANSITION;
+  }
+}
+
+export function computeZoomTransitionAtTime(
+  currentTime: number,
+  clipSegments?: VideoClipSegment[]
+): ZoomTransitionState {
+  if (!clipSegments || clipSegments.length === 0) return NEUTRAL_TRANSITION;
+  const spans = buildEditedClipSpans(clipSegments);
+  if (spans.length === 0) return NEUTRAL_TRANSITION;
+
+  const first = spans[0];
+  const last = spans[spans.length - 1];
+  const totalDur = getEditedDuration(clipSegments, last.editedEnd);
+
+  // 1. Cut seams between adjacent clips (stored on rightClip.transitionIn)
+  for (let i = 1; i < spans.length; i++) {
+    const prevSpan = spans[i - 1];
+    const nextSpan = spans[i];
+    const seamConfig = nextSpan.clip.transitionIn;
+    if (!seamConfig || seamConfig.type === 'none') continue;
+
+    const maxAllowed = Math.min(prevSpan.duration * 0.85, nextSpan.duration * 0.85, 1.5);
+    const totalSeamDur = Math.max(0.15, Math.min(seamConfig.duration, maxAllowed));
+    const halfDur = totalSeamDur * 0.5;
+    const seamTime = nextSpan.editedStart;
+
+    if (currentTime >= seamTime - halfDur && currentTime <= seamTime) {
+      const intensity = (currentTime - (seamTime - halfDur)) / halfDur;
+      return evaluateTransitionEffect(seamConfig.type, 'out', intensity);
+    }
+    if (currentTime > seamTime && currentTime <= seamTime + halfDur) {
+      const intensity = 1 - (currentTime - seamTime) / halfDur;
+      return evaluateTransitionEffect(seamConfig.type, 'in', intensity);
+    }
+  }
+
+  // 2. Opening transition at video start (clip 0 transitionIn)
+  const intro = first.clip.transitionIn;
+  if (intro && intro.type !== 'none') {
+    const introDur = Math.max(0.15, Math.min(intro.duration, first.duration * 0.48, 1.5));
+    if (currentTime >= 0 && currentTime <= introDur) {
+      const intensity = 1 - currentTime / introDur;
+      return evaluateTransitionEffect(intro.type, 'in', intensity);
+    }
+  }
+
+  // 3. Closing transition at video end (last clip transitionOut)
+  const outro = last.clip.transitionOut;
+  if (outro && outro.type !== 'none') {
+    const outroDur = Math.max(0.15, Math.min(outro.duration, last.duration * 0.48, 1.5));
+    const outroStart = totalDur - outroDur;
+    if (currentTime >= outroStart && currentTime <= totalDur + 0.01) {
+      const intensity = Math.max(0, Math.min(1, (currentTime - outroStart) / outroDur));
+      return evaluateTransitionEffect(outro.type, 'out', intensity);
+    }
+  }
+
+  return NEUTRAL_TRANSITION;
+}
+
+export function computeCalloutBoundsInCard(
+  callout: CalloutLayer,
+  drawX: number,
+  drawY: number,
+  drawW: number,
+  drawH: number,
+  scaleToRef: number
+): OverlayRect {
+  const cx = drawX + callout.x * drawW;
+  const cy = drawY + callout.y * drawH;
+  if (callout.kind === 'box') {
+    const w = Math.max(12, callout.width * drawW);
+    const h = Math.max(12, callout.height * drawH);
+    return { cx, cy, x: cx - w / 2, y: cy - h / 2, w, h };
+  }
+  if (callout.kind === 'arrow') {
+    const tx = drawX + (callout.targetX ?? Math.min(0.95, callout.x + 0.14)) * drawW;
+    const ty = drawY + (callout.targetY ?? Math.max(0.05, callout.y - 0.1)) * drawH;
+    const minX = Math.min(cx, tx);
+    const maxX = Math.max(cx, tx);
+    const minY = Math.min(cy, ty);
+    const maxY = Math.max(cy, ty);
+    return {
+      cx: (minX + maxX) / 2,
+      cy: (minY + maxY) / 2,
+      x: minX,
+      y: minY,
+      w: Math.max(16, maxX - minX),
+      h: Math.max(16, maxY - minY),
+    };
+  }
+  // 'text'
+  const fontSize = Math.max(12, (callout.fontSize ?? 28) * scaleToRef);
+  const text = (callout.text || 'Label').trim();
+  const lines = text.split(/\r?\n/);
+  const maxChars = Math.max(1, ...lines.map((l) => l.length));
+  const estW = Math.max(fontSize * 2.2, maxChars * fontSize * 0.56 + fontSize * 1.15);
+  const estH = lines.length * fontSize * 1.28 + fontSize * 0.65;
+  return {
+    cx,
+    cy,
+    x: cx - estW / 2,
+    y: cy - estH / 2,
+    w: estW,
+    h: estH,
+  };
+}
+
+function drawCalloutLayersOnCanvas(opts: {
+  ctx: CanvasRenderingContext2D;
+  layout: CardLayout;
+  scaleToRef: number;
+  currentTime: number;
+  calloutLayers?: CalloutLayer[];
+}) {
+  const { ctx, layout, scaleToRef, currentTime, calloutLayers } = opts;
+  if (!calloutLayers || calloutLayers.length === 0) return;
+
+  for (const callout of calloutLayers) {
+    const fade = computeTimedFade(
+      callout.startTime,
+      callout.endTime,
+      callout.transitionDuration,
+      currentTime
+    );
+    if (fade <= 0.01) continue;
+
+    const animScale = 0.92 + 0.08 * fade;
+    const cx = layout.drawX + callout.x * layout.drawW;
+    const cy = layout.drawY + callout.y * layout.drawH;
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+
+    if (callout.kind === 'box') {
+      const w = Math.max(12, callout.width * layout.drawW);
+      const h = Math.max(12, callout.height * layout.drawH);
+      const radius = Math.min(w * 0.45, h * 0.45, Math.max(0, (callout.borderRadius ?? 12) * scaleToRef));
+      const strokeW = Math.max(1.5, (callout.strokeWidth ?? 4) * scaleToRef);
+      const bgAlpha = Math.max(0, Math.min(0.85, callout.bgOpacity ?? 0.14));
+
+      ctx.translate(cx, cy);
+      ctx.scale(animScale, animScale);
+      ctx.translate(-cx, -cy);
+
+      const x = cx - w / 2;
+      const y = cy - h / 2;
+
+      if (bgAlpha > 0.005) {
+        ctx.save();
+        drawRoundedRectPath(ctx, x, y, w, h, radius);
+        ctx.fillStyle = callout.bgColor || callout.color;
+        ctx.globalAlpha = fade * bgAlpha;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+      ctx.shadowBlur = Math.max(2, 10 * scaleToRef);
+      ctx.shadowOffsetY = Math.max(1, 3 * scaleToRef);
+      drawRoundedRectPath(ctx, x, y, w, h, radius);
+      ctx.strokeStyle = callout.color || '#F59E0B';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      ctx.restore();
+
+      const labelText = callout.text?.trim();
+      if (labelText) {
+        const fontSize = Math.max(11, Math.min(26, (callout.fontSize ?? 20) * 0.78) * scaleToRef);
+        ctx.font = `700 ${fontSize}px "Tajawal", "Inter", system-ui, sans-serif`;
+        const textWidth = ctx.measureText(labelText).width;
+        const padX = fontSize * 0.55;
+        const pillH = fontSize * 1.55;
+        const pillW = textWidth + padX * 2;
+        const pillX = x;
+        const pillY = Math.max(layout.videoY + 4, y - pillH - 6 * scaleToRef);
+        ctx.save();
+        drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, Math.min(pillH / 2, 8 * scaleToRef));
+        ctx.fillStyle = callout.color || '#F59E0B';
+        ctx.fill();
+        ctx.fillStyle = '#0B0D12';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelText, pillX + pillW / 2, pillY + pillH / 2 + fontSize * 0.04);
+        ctx.restore();
+      }
+    } else if (callout.kind === 'arrow') {
+      const tx = layout.drawX + (callout.targetX ?? Math.min(0.95, callout.x + 0.14)) * layout.drawW;
+      const ty = layout.drawY + (callout.targetY ?? Math.max(0.05, callout.y - 0.1)) * layout.drawH;
+      const midX = (cx + tx) / 2;
+      const midY = (cy + ty) / 2;
+
+      ctx.translate(midX, midY);
+      ctx.scale(animScale, animScale);
+      ctx.translate(-midX, -midY);
+
+      const dx = tx - cx;
+      const dy = ty - cy;
+      const len = Math.max(4, Math.hypot(dx, dy));
+      const angle = Math.atan2(dy, dx);
+      const strokeW = Math.max(2, (callout.strokeWidth ?? 5) * scaleToRef);
+      const headLen = Math.min(len * 0.55, Math.max(strokeW * 3.1, 18 * scaleToRef));
+      const headHalfW = headLen * 0.54;
+      const lineEndX = tx - Math.cos(angle) * (headLen * 0.72);
+      const lineEndY = ty - Math.sin(angle) * (headLen * 0.72);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+      ctx.shadowBlur = Math.max(2, 10 * scaleToRef);
+      ctx.shadowOffsetY = Math.max(1, 3 * scaleToRef);
+
+      ctx.strokeStyle = callout.color || '#EF4444';
+      ctx.fillStyle = callout.color || '#EF4444';
+      ctx.lineWidth = strokeW;
+      ctx.lineCap = 'round';
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(lineEndX, lineEndY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(
+        tx - Math.cos(angle) * headLen + Math.sin(angle) * headHalfW,
+        ty - Math.sin(angle) * headLen - Math.cos(angle) * headHalfW
+      );
+      ctx.lineTo(
+        tx - Math.cos(angle) * headLen - Math.sin(angle) * headHalfW,
+        ty - Math.sin(angle) * headLen + Math.cos(angle) * headHalfW
+      );
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      const labelText = callout.text?.trim();
+      if (labelText) {
+        const fontSize = Math.max(11, (callout.fontSize ?? 22) * scaleToRef);
+        ctx.font = `700 ${fontSize}px "Tajawal", "Inter", system-ui, sans-serif`;
+        const textWidth = ctx.measureText(labelText).width;
+        const padX = fontSize * 0.6;
+        const boxW = textWidth + padX * 2;
+        const boxH = fontSize * 1.65;
+        const boxR = Math.min(boxH / 2, Math.max(4, (callout.borderRadius ?? 10) * scaleToRef));
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.36)';
+        ctx.shadowBlur = Math.max(2, 10 * scaleToRef);
+        ctx.shadowOffsetY = Math.max(1, 3 * scaleToRef);
+        drawRoundedRectPath(ctx, cx - boxW / 2, cy - boxH / 2, boxW, boxH, boxR);
+        ctx.fillStyle = callout.bgColor || '#0F172A';
+        ctx.globalAlpha = fade * (callout.bgOpacity ?? 0.9);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelText, cx, cy + fontSize * 0.04);
+        ctx.restore();
+      }
+    } else {
+      // 'text'
+      const text = (callout.text || 'نص توضيحي').trim();
+      const lines = text.split(/\r?\n/);
+      const fontSize = Math.max(12, (callout.fontSize ?? 28) * scaleToRef);
+      ctx.font = `700 ${fontSize}px "Tajawal", "Inter", system-ui, sans-serif`;
+
+      const maxLineW = Math.max(24, ...lines.map((line) => ctx.measureText(line).width));
+      const padX = fontSize * 0.72;
+      const padY = fontSize * 0.42;
+      const lineH = fontSize * 1.28;
+      const boxW = maxLineW + padX * 2;
+      const boxH = lines.length * lineH + padY * 2;
+      const boxX = cx - boxW / 2;
+      const boxY = cy - boxH / 2;
+      const radius = Math.min(boxW / 2, boxH / 2, Math.max(0, (callout.borderRadius ?? 12) * scaleToRef));
+      const bgAlpha = Math.max(0, Math.min(1, callout.bgOpacity ?? 0.88));
+
+      ctx.translate(cx, cy);
+      ctx.scale(animScale, animScale);
+      ctx.translate(-cx, -cy);
+
+      if (bgAlpha > 0.01) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+        ctx.shadowBlur = Math.max(3, 14 * scaleToRef);
+        ctx.shadowOffsetY = Math.max(1, 4 * scaleToRef);
+        drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, radius);
+        ctx.fillStyle = callout.bgColor || '#111827';
+        ctx.globalAlpha = fade * bgAlpha;
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedRectPath(ctx, boxX + 0.5, boxY + 0.5, Math.max(1, boxW - 1), Math.max(1, boxH - 1), radius);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = Math.max(1, scaleToRef);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      if (bgAlpha <= 0.05) {
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+        ctx.shadowBlur = Math.max(2, 8 * scaleToRef);
+        ctx.shadowOffsetY = Math.max(1, 2 * scaleToRef);
+      }
+      ctx.fillStyle = callout.color || '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const firstLineY = boxY + padY + lineH * 0.5;
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, cx, firstLineY + idx * lineH + fontSize * 0.04);
+      });
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
 }
 
 function renderCardContents(opts: {
@@ -505,6 +1044,7 @@ function renderCardContents(opts: {
   cursor: CursorConfig;
   cursorTrack?: CursorPoint[];
   overlaySegments?: OverlayEffectSegment[];
+  calloutLayers?: CalloutLayer[];
   showFocusGuide?: boolean;
   selectedSegment?: ZoomSegment | null;
   showCustomCursorArrow?: boolean;
@@ -527,6 +1067,7 @@ function renderCardContents(opts: {
     cursor,
     cursorTrack,
     overlaySegments,
+    calloutLayers,
     showFocusGuide,
     selectedSegment,
     showCustomCursorArrow = true,
@@ -547,9 +1088,15 @@ function renderCardContents(opts: {
   ctx.clip();
 
   // Translucent frosted white glass card backing when the inner window is shrunk inside the frame
+  const bgBounds = {
+    x: Math.min(0, layout.cardX),
+    y: Math.min(0, layout.cardY),
+    w: Math.max(canvasWidth, layout.cardX + layout.cardW) - Math.min(0, layout.cardX),
+    h: Math.max(canvasHeight, layout.cardY + layout.cardH) - Math.min(0, layout.cardY),
+  };
   if (is3DTexture) {
     ctx.save();
-    drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement);
+    drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement, bgBounds);
     ctx.restore();
   }
   if (isWindowShrunk) {
@@ -557,7 +1104,7 @@ function renderCardContents(opts: {
       ctx.save();
       const frostPx = Math.max(8, Math.round(18 * scaleToRef));
       ctx.filter = `blur(${frostPx}px)`;
-      drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement);
+      drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement, bgBounds);
       ctx.restore();
     }
 
@@ -589,20 +1136,30 @@ function renderCardContents(opts: {
     ctx.fillRect(layout.cardX, layout.cardY, layout.cardW, layout.cardH);
   }
 
-  const innerWinRadius = isWindowShrunk
-    ? Math.max(
-        4,
-        Math.min(cornerRadius * 0.85, 16 * scaleToRef, winW * 0.15, winH * 0.15)
-      )
-    : 0;
+  const innerScaleRatio = Math.min(
+    winW / Math.max(1, layout.cardW),
+    winH / Math.max(1, layout.cardH)
+  );
+  const innerWinRadius =
+    isWindowShrunk && cornerRadius > 0
+      ? Math.min(
+          cornerRadius * Math.max(0.45, Math.min(1, innerScaleRatio)),
+          winW * 0.22,
+          winH * 0.22
+        )
+      : 0;
 
   if (isWindowShrunk) {
     // Drop shadow behind the floating window (window bar + video together)
     ctx.save();
     drawRoundedRectPath(ctx, winX, winY, winW, winH, innerWinRadius);
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-    ctx.shadowBlur = Math.round(28 * scaleToRef);
-    ctx.shadowOffsetY = Math.round(10 * scaleToRef);
+    if (frame.shadowIntensity > 0) {
+      const innerMaxOffset = 18 * frame.shadowIntensity * scaleToRef;
+      ctx.shadowColor = `rgba(0, 0, 0, ${(0.42 * frame.shadowIntensity).toFixed(2)})`;
+      ctx.shadowBlur = Math.round(36 * frame.shadowIntensity * scaleToRef);
+      ctx.shadowOffsetX = Math.round((frame.shadowOffsetX ?? 0) * innerMaxOffset);
+      ctx.shadowOffsetY = Math.round((frame.shadowOffsetY ?? 0.5) * innerMaxOffset);
+    }
     ctx.fillStyle = '#0B0E14';
     ctx.fill();
     ctx.restore();
@@ -653,12 +1210,21 @@ function renderCardContents(opts: {
     // Blur overlay effects (inside region or outside surround)
     if (overlaySegments && overlaySegments.length > 0) {
       const activeBlurs = overlaySegments
-        .filter((seg) => seg.kind === 'blur')
+        .filter((seg) => seg.kind === 'blur' && seg.intensity > 0.05)
         .map((seg) => ({ seg, fade: computeOverlayFade(seg, currentTime) }))
         .filter((item) => item.fade > 0.01);
 
       for (const { seg, fade } of activeBlurs) {
-        const blurPx = Math.max(1, seg.intensity * scaleToRef * fade);
+        const effectiveIntensity = Math.max(0, Math.min(50, seg.intensity)) * fade;
+        if (effectiveIntensity <= 0.05) continue;
+
+        const blurredBuffer = buildBlurredVideoBuffer(video, layout, effectiveIntensity);
+        if (!blurredBuffer) continue;
+
+        const scratch = getScratchOverlayCanvas(layout.videoW, layout.videoH);
+        const oCtx = scratch?.getContext('2d');
+        if (!scratch || !oCtx) continue;
+
         const rect = computeOverlayRectInCard(
           seg,
           layout.drawX,
@@ -667,63 +1233,56 @@ function renderCardContents(opts: {
           layout.drawH
         );
         const shapeRadius = seg.borderRadius * scaleToRef;
+        const localRect: OverlayRect = {
+          cx: rect.cx - layout.videoX,
+          cy: rect.cy - layout.videoY,
+          x: rect.x - layout.videoX,
+          y: rect.y - layout.videoY,
+          w: rect.w,
+          h: rect.h,
+        };
+        const featherPx = Math.max(0, seg.feather * scaleToRef);
+        const effectiveFeather = Math.min(
+          featherPx,
+          Math.min(localRect.w, localRect.h) * 0.36
+        );
+
+        oCtx.save();
+        oCtx.clearRect(0, 0, scratch.width, scratch.height);
+        oCtx.imageSmoothingEnabled = true;
+        oCtx.imageSmoothingQuality = 'high';
+        oCtx.drawImage(blurredBuffer, 0, 0, scratch.width, scratch.height);
 
         if (seg.blurTarget === 'outside') {
-          const scratch = getScratchOverlayCanvas(layout.videoW, layout.videoH);
-          const oCtx = scratch?.getContext('2d');
-          if (scratch && oCtx) {
-            oCtx.save();
-            oCtx.clearRect(0, 0, scratch.width, scratch.height);
-            oCtx.filter = `blur(${blurPx.toFixed(1)}px)`;
-            const over = Math.ceil(blurPx * 2);
-            drawTrimmedVideo(
-              oCtx,
-              video,
-              layout.drawX - layout.videoX,
-              layout.drawY - layout.videoY,
-              layout.drawW,
-              layout.drawH
-            );
-            oCtx.filter = 'none';
-            oCtx.globalCompositeOperation = 'destination-out';
-            const localRect: OverlayRect = {
-              cx: rect.cx - layout.videoX,
-              cy: rect.cy - layout.videoY,
-              x: rect.x - layout.videoX,
-              y: rect.y - layout.videoY,
-              w: rect.w,
-              h: rect.h,
-            };
-            const featherPx = Math.max(0, seg.feather * scaleToRef);
-            const effectiveFeather = Math.min(
-              featherPx,
-              Math.min(localRect.w, localRect.h) * 0.36
-            );
-            const drawRect = insetOverlayRect(localRect, effectiveFeather * 0.6);
-            const radiusScale = drawRect.w / Math.max(1, localRect.w);
-            if (effectiveFeather > 0.5) {
-              oCtx.filter = `blur(${effectiveFeather.toFixed(1)}px)`;
-            }
-            traceOverlayShapePath(oCtx, drawRect, seg.shape, shapeRadius * radiusScale);
-            oCtx.fillStyle = '#000';
-            oCtx.fill();
-            oCtx.restore();
-
-            ctx.save();
-            ctx.globalAlpha = fade;
-            ctx.drawImage(scratch, layout.videoX, layout.videoY, layout.videoW, layout.videoH);
-            ctx.restore();
-            void over;
+          oCtx.globalCompositeOperation = 'destination-out';
+          const drawRect = insetOverlayRect(localRect, effectiveFeather * 0.6);
+          const radiusScale = drawRect.w / Math.max(1, localRect.w);
+          if (effectiveFeather > 0.5) {
+            oCtx.filter = `blur(${effectiveFeather.toFixed(1)}px)`;
           }
+          traceOverlayShapePath(oCtx, drawRect, seg.shape, shapeRadius * radiusScale);
+          oCtx.fillStyle = '#000';
+          oCtx.fill();
         } else {
-          ctx.save();
-          traceOverlayShapePath(ctx, rect, seg.shape, shapeRadius);
-          ctx.clip();
-          ctx.globalAlpha = fade;
-          ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
-          drawTrimmedVideo(ctx, video, layout.drawX, layout.drawY, layout.drawW, layout.drawH);
-          ctx.restore();
+          oCtx.globalCompositeOperation = 'destination-in';
+          const drawRect =
+            effectiveFeather > 0.5
+              ? insetOverlayRect(localRect, effectiveFeather * 0.45)
+              : localRect;
+          const radiusScale = drawRect.w / Math.max(1, localRect.w);
+          if (effectiveFeather > 0.5) {
+            oCtx.filter = `blur(${effectiveFeather.toFixed(1)}px)`;
+          }
+          traceOverlayShapePath(oCtx, drawRect, seg.shape, shapeRadius * radiusScale);
+          oCtx.fillStyle = '#000';
+          oCtx.fill();
         }
+        oCtx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.drawImage(scratch, layout.videoX, layout.videoY, layout.videoW, layout.videoH);
+        ctx.restore();
       }
     }
   }
@@ -828,6 +1387,15 @@ function renderCardContents(opts: {
     }
   }
 
+  // Annotations & Callouts (Text labels, Arrows, Highlight Boxes)
+  drawCalloutLayersOnCanvas({
+    ctx,
+    layout,
+    scaleToRef,
+    currentTime,
+    calloutLayers,
+  });
+
   // Interactive Focus Picker Reticle (Preview only, never shown during export)
   if (showFocusGuide && selectedSegment) {
     const gx = layout.drawX + selectedSegment.focusX * layout.drawW;
@@ -896,6 +1464,131 @@ function renderCardContents(opts: {
   ctx.restore(); // end card clip
 }
 
+function traceMediaShapeSubpath(
+  ctx: CanvasRenderingContext2D,
+  rect: OverlayRect,
+  shape: OverlayShapeType,
+  cornerRadius: number
+) {
+  if (shape === 'circle') {
+    ctx.beginPath();
+    ctx.ellipse(rect.cx, rect.cy, rect.w / 2, rect.h / 2, 0, 0, Math.PI * 2);
+    ctx.closePath();
+  } else {
+    drawRoundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, Math.max(0, cornerRadius));
+  }
+}
+
+export function drawMediaOverlaysOnCanvas(opts: {
+  ctx: CanvasRenderingContext2D;
+  canvasWidth: number;
+  canvasHeight: number;
+  currentTime: number;
+  scaleToRef: number;
+  mediaOverlays?: MediaOverlayLayer[];
+  mediaOverlayDrawables?: Record<string, HTMLImageElement | HTMLVideoElement | null>;
+}) {
+  const {
+    ctx,
+    canvasWidth,
+    canvasHeight,
+    currentTime,
+    scaleToRef,
+    mediaOverlays,
+    mediaOverlayDrawables,
+  } = opts;
+
+  if (!mediaOverlays || mediaOverlays.length === 0 || !mediaOverlayDrawables) return;
+
+  for (const layer of mediaOverlays) {
+    if (!layer.visible) continue;
+    if (layer.alwaysVisible === false) {
+      const start = layer.startTime ?? 0;
+      const end = layer.endTime ?? Number.POSITIVE_INFINITY;
+      if (currentTime < start || currentTime > end) continue;
+    }
+
+    const drawable = mediaOverlayDrawables[layer.id];
+    if (!drawable) continue;
+
+    let srcW = 0;
+    let srcH = 0;
+    if (drawable instanceof HTMLImageElement) {
+      if (!drawable.complete || drawable.naturalWidth <= 0) continue;
+      srcW = drawable.naturalWidth;
+      srcH = drawable.naturalHeight;
+    } else {
+      if (drawable.readyState < 2 || drawable.videoWidth <= 0) continue;
+      srcW = drawable.videoWidth;
+      srcH = drawable.videoHeight;
+    }
+
+    const rect = computeMediaOverlayRect(layer, canvasWidth, canvasHeight);
+    const cornerRadius = Math.min(
+      rect.w * 0.5,
+      rect.h * 0.5,
+      Math.max(0, (layer.borderRadius ?? 20) * scaleToRef)
+    );
+    const opacity = Math.max(0.05, Math.min(1, layer.opacity ?? 1));
+    const shadow = Math.max(0, Math.min(1, layer.shadowIntensity ?? 0));
+    const borderPx = Math.max(0, (layer.borderWidth ?? 0) * scaleToRef);
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+
+    const isTransparentLogoMode = layer.kind === 'image' && borderPx <= 0.25;
+
+    // 1. Drop shadow behind shape (when solid/video/bordered)
+    if (shadow > 0.01 && !isTransparentLogoMode) {
+      ctx.save();
+      traceMediaShapeSubpath(ctx, rect, layer.shape, cornerRadius);
+      ctx.shadowColor = `rgba(0, 0, 0, ${(0.52 * shadow).toFixed(2)})`;
+      ctx.shadowBlur = Math.round(32 * shadow * scaleToRef);
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = Math.round(10 * shadow * scaleToRef);
+      ctx.fillStyle = '#0B0E14';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Clipped media draw with object-fit: cover & optional horizontal mirror
+    ctx.save();
+    if (shadow > 0.01 && isTransparentLogoMode) {
+      ctx.shadowColor = `rgba(0, 0, 0, ${(0.5 * shadow).toFixed(2)})`;
+      ctx.shadowBlur = Math.round(24 * shadow * scaleToRef);
+      ctx.shadowOffsetY = Math.round(8 * shadow * scaleToRef);
+    }
+    traceMediaShapeSubpath(ctx, rect, layer.shape, cornerRadius);
+    ctx.clip();
+
+    const coverScale = Math.max(rect.w / srcW, rect.h / srcH);
+    const drawW = srcW * coverScale;
+    const drawH = srcH * coverScale;
+    const drawX = rect.cx - drawW / 2;
+    const drawY = rect.cy - drawH / 2;
+
+    if (layer.mirror) {
+      ctx.translate(rect.cx, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-rect.cx, 0);
+    }
+    ctx.drawImage(drawable, drawX, drawY, drawW, drawH);
+    ctx.restore();
+
+    // 3. Optional border stroke
+    if (borderPx > 0.25) {
+      ctx.save();
+      traceMediaShapeSubpath(ctx, rect, layer.shape, cornerRadius);
+      ctx.lineWidth = borderPx;
+      ctx.strokeStyle = layer.borderColor || '#FFFFFF';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+}
+
 export function renderStudioFrame(params: RenderFrameParams): void {
   const {
     ctx,
@@ -907,12 +1600,16 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     currentTime,
     cursorTime,
     zoomSegments,
+    clipSegments,
     overlaySegments,
+    calloutLayers,
     background,
     frame,
     cursor,
     cursorTrack,
     bgImageElement,
+    mediaOverlays,
+    mediaOverlayDrawables,
     showFocusGuide,
     selectedSegment,
     showCustomCursorArrow = true,
@@ -926,13 +1623,25 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   // 1. Background Layer
   drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement);
 
-  // 2. Camera State & Card Layout
-  const camera = computeCameraStateAtTime(
+  // 2. Camera State, Zoom Transitions & Card Layout
+  const baseCamera = computeCameraStateAtTime(
     currentTime,
     zoomSegments,
     cursorTrack,
     resolvedCursorTime
   );
+  const transition = computeZoomTransitionAtTime(currentTime, clipSegments);
+  const camera: CameraState = {
+    ...baseCamera,
+    cardScale: baseCamera.cardScale * transition.scaleMultiplier,
+    cardOffsetX: baseCamera.cardOffsetX + transition.offsetX,
+    cardOffsetY: baseCamera.cardOffsetY + transition.offsetY,
+    rotateX: baseCamera.rotateX + transition.rotateX,
+    rotateY: baseCamera.rotateY + transition.rotateY,
+    rotateZ: baseCamera.rotateZ + transition.rotateZ,
+    perspective: transition.perspective > 0 ? Math.max(baseCamera.perspective, transition.perspective) : baseCamera.perspective,
+  };
+
   const layout = computeCardLayout(
     canvasWidth,
     canvasHeight,
@@ -949,6 +1658,8 @@ export function renderStudioFrame(params: RenderFrameParams): void {
 
   const scaleToRef = Math.min(canvasWidth, canvasHeight) / 1080;
   const cornerRadius = Math.max(0, frame.borderRadius * scaleToRef);
+  const transOpacity = Math.max(0, Math.min(1, transition.opacity));
+  const transBlurPx = Math.max(0, transition.blurPx * scaleToRef);
   const is3DActive =
     Math.abs(camera.rotateX) > 0.05 ||
     Math.abs(camera.rotateY) > 0.05 ||
@@ -964,9 +1675,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     if (offscreen && offCtx) {
       offCtx.clearRect(0, 0, offscreen.width, offscreen.height);
       offCtx.save();
-      if (texRatio !== 1) {
-        offCtx.scale(texRatio, texRatio);
-      }
+      offCtx.scale(texW / Math.max(1, layout.cardW), texH / Math.max(1, layout.cardH));
       offCtx.translate(-layout.cardX, -layout.cardY);
       renderCardContents({
         ctx: offCtx,
@@ -985,6 +1694,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
         cursor,
         cursorTrack,
         overlaySegments,
+        calloutLayers,
         showFocusGuide,
         selectedSegment,
         showCustomCursorArrow,
@@ -1003,7 +1713,24 @@ export function renderStudioFrame(params: RenderFrameParams): void {
         perspectiveIntensity: camera.perspective,
       };
 
-      drawProjected3DShadow(ctx, params3D, frame.shadowIntensity, cornerRadius, scaleToRef);
+      ctx.save();
+      if (transOpacity < 0.998) {
+        ctx.globalAlpha = transOpacity;
+      }
+      drawProjected3DShadow(
+        ctx,
+        params3D,
+        frame.shadowIntensity,
+        cornerRadius,
+        scaleToRef,
+        frame.shadowOffsetX ?? 0,
+        frame.shadowOffsetY ?? 0.5,
+        canvasWidth,
+        canvasHeight
+      );
+      if (transBlurPx > 0.25) {
+        ctx.filter = `blur(${transBlurPx.toFixed(1)}px)`;
+      }
       const rendered = compositeCardIn3DPerspective(
         ctx,
         offscreen,
@@ -1011,7 +1738,18 @@ export function renderStudioFrame(params: RenderFrameParams): void {
         canvasHeight,
         params3D
       );
+      ctx.restore();
+
       if (rendered) {
+        drawMediaOverlaysOnCanvas({
+          ctx,
+          canvasWidth,
+          canvasHeight,
+          currentTime,
+          scaleToRef,
+          mediaOverlays,
+          mediaOverlayDrawables,
+        });
         ctx.restore();
         return;
       }
@@ -1019,43 +1757,143 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   }
 
   // Standard flat 2D card render path — clip out the card interior so drop shadow
-  // paints strictly outside the card, keeping the translucent white glass pure
-  if (frame.shadowIntensity > 0) {
+  // paints strictly outside the card, keeping the translucent white glass pure.
+  if (frame.shadowIntensity > 0 && transOpacity > 0.02) {
+    const maxOffset = 34 * frame.shadowIntensity * scaleToRef;
+    const shadowX = Math.round((frame.shadowOffsetX ?? 0) * maxOffset);
+    const shadowY = Math.round((frame.shadowOffsetY ?? 0.5) * maxOffset);
+    const casterInset = Math.min(2, layout.cardW * 0.04, layout.cardH * 0.04);
+
     ctx.save();
+    if (transOpacity < 0.998) {
+      ctx.globalAlpha = transOpacity;
+    }
     ctx.beginPath();
     ctx.rect(0, 0, canvasWidth, canvasHeight);
     traceRoundedRectSubpath(ctx, layout.cardX, layout.cardY, layout.cardW, layout.cardH, cornerRadius);
     ctx.clip('evenodd');
 
-    ctx.shadowColor = `rgba(0, 0, 0, ${(0.62 * frame.shadowIntensity).toFixed(2)})`;
-    ctx.shadowBlur = Math.round(58 * frame.shadowIntensity * scaleToRef);
-    ctx.shadowOffsetY = Math.round(24 * frame.shadowIntensity * scaleToRef);
-    ctx.fillStyle = '#FFFFFF';
-    drawRoundedRectPath(ctx, layout.cardX, layout.cardY, layout.cardW, layout.cardH, cornerRadius);
+    ctx.fillStyle = '#000000';
+
+    // Pass 1: Controlled outer ambient spread
+    ctx.shadowColor = `rgba(0, 0, 0, ${Math.min(0.88, 0.62 * frame.shadowIntensity).toFixed(2)})`;
+    ctx.shadowBlur = Math.max(1, Math.round(52 * frame.shadowIntensity * scaleToRef));
+    ctx.shadowOffsetX = shadowX;
+    ctx.shadowOffsetY = shadowY;
+    drawRoundedRectPath(
+      ctx,
+      layout.cardX + casterInset,
+      layout.cardY + casterInset,
+      Math.max(1, layout.cardW - casterInset * 2),
+      Math.max(1, layout.cardH - casterInset * 2),
+      Math.max(0, cornerRadius - casterInset)
+    );
     ctx.fill();
+
+    // Pass 2: Concentrated dark edge-hugging umbra around video card borders
+    ctx.shadowColor = `rgba(0, 0, 0, ${Math.min(0.95, 0.72 * frame.shadowIntensity).toFixed(2)})`;
+    ctx.shadowBlur = Math.max(1, Math.round(16 * frame.shadowIntensity * scaleToRef));
+    ctx.shadowOffsetX = Math.round(shadowX * 0.35);
+    ctx.shadowOffsetY = Math.round(shadowY * 0.35);
+    ctx.fill();
+
     ctx.restore();
   }
 
-  renderCardContents({
+  if (transOpacity > 0.005) {
+    const needsOffscreenTransition = transOpacity < 0.995 || transBlurPx > 0.25;
+    if (needsOffscreenTransition) {
+      const offscreen = getOffscreenCardCanvas(canvasWidth, canvasHeight);
+      const offCtx = offscreen?.getContext('2d');
+      if (offscreen && offCtx) {
+        offCtx.clearRect(0, 0, offscreen.width, offscreen.height);
+        renderCardContents({
+          ctx: offCtx,
+          layout,
+          cornerRadius,
+          scaleToRef,
+          frame,
+          background,
+          bgImageElement,
+          canvasWidth,
+          canvasHeight,
+          video,
+          currentTime,
+          cursorTime: resolvedCursorTime,
+          camera,
+          cursor,
+          cursorTrack,
+          overlaySegments,
+          calloutLayers,
+          showFocusGuide,
+          selectedSegment,
+          showCustomCursorArrow,
+        });
+        ctx.save();
+        ctx.globalAlpha = transOpacity;
+        if (transBlurPx > 0.25) {
+          ctx.filter = `blur(${transBlurPx.toFixed(1)}px)`;
+        }
+        ctx.drawImage(offscreen, 0, 0, canvasWidth, canvasHeight);
+        ctx.restore();
+      } else {
+        renderCardContents({
+          ctx,
+          layout,
+          cornerRadius,
+          scaleToRef,
+          frame,
+          background,
+          bgImageElement,
+          canvasWidth,
+          canvasHeight,
+          video,
+          currentTime,
+          cursorTime: resolvedCursorTime,
+          camera,
+          cursor,
+          cursorTrack,
+          overlaySegments,
+          calloutLayers,
+          showFocusGuide,
+          selectedSegment,
+          showCustomCursorArrow,
+        });
+      }
+    } else {
+      renderCardContents({
+        ctx,
+        layout,
+        cornerRadius,
+        scaleToRef,
+        frame,
+        background,
+        bgImageElement,
+        canvasWidth,
+        canvasHeight,
+        video,
+        currentTime,
+        cursorTime: resolvedCursorTime,
+        camera,
+        cursor,
+        cursorTrack,
+        overlaySegments,
+        calloutLayers,
+        showFocusGuide,
+        selectedSegment,
+        showCustomCursorArrow,
+      });
+    }
+  }
+
+  drawMediaOverlaysOnCanvas({
     ctx,
-    layout,
-    cornerRadius,
-    scaleToRef,
-    frame,
-    background,
-    bgImageElement,
     canvasWidth,
     canvasHeight,
-    video,
     currentTime,
-    cursorTime: resolvedCursorTime,
-    camera,
-    cursor,
-    cursorTrack,
-    overlaySegments,
-    showFocusGuide,
-    selectedSegment,
-    showCustomCursorArrow,
+    scaleToRef,
+    mediaOverlays,
+    mediaOverlayDrawables,
   });
 
   ctx.restore();

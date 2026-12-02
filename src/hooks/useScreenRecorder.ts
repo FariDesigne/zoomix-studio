@@ -16,6 +16,7 @@ export interface RecorderOptions {
   includeWindowPopups?: boolean;
   cursorConfig?: CursorConfig;
   desktopTarget?: DesktopCaptureSource;
+  webcamStream?: MediaStream | null;
   maxDurationSeconds?: number;
   onMaxDurationReached?: () => void;
 }
@@ -58,8 +59,14 @@ export type RecorderNoticeKey =
   | 'screenDeniedNotice'
   | 'iframeBlockedNotice';
 
+export interface RecordedWebcamClip {
+  url: string;
+  width: number;
+  height: number;
+}
+
 export interface ScreenRecorderCallbacks {
-  onComplete: (source: VideoSource) => void;
+  onComplete: (source: VideoSource, recordedWebcam?: RecordedWebcamClip | null) => void;
   onNotice: (tone: 'warning' | 'error' | 'info', messageKey: RecorderNoticeKey) => void;
 }
 
@@ -91,6 +98,9 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   );
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const webcamRecorderRef = useRef<MediaRecorder | null>(null);
+  const webcamRecStreamRef = useRef<MediaStream | null>(null);
+  const webcamChunksRef = useRef<Blob[]>([]);
   const displayStreamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -131,6 +141,9 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
     }
     cropStreamRef.current?.getTracks().forEach((t) => t.stop());
     cropStreamRef.current = null;
+    webcamRecStreamRef.current?.getTracks().forEach((t) => t.stop());
+    webcamRecStreamRef.current = null;
+    webcamRecorderRef.current = null;
     displayStreamRef.current?.getTracks().forEach((t) => t.stop());
     displayStreamRef.current = null;
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -163,6 +176,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
 
       isCancellingRef.current = false;
       chunksRef.current = [];
+      webcamChunksRef.current = [];
 
       const preset = QUALITY_PRESETS[options.quality || 'excellent'];
       const useWindowPopupComposite = Boolean(
@@ -528,14 +542,62 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }, 33);
       }
 
+      // Optional concurrent webcam video-only recorder using cloned video track
+      let webcamRecorder: MediaRecorder | null = null;
+      let webcamStopPromise: Promise<void> | null = null;
+      const sourceCamTrack = options.webcamStream?.getVideoTracks().find((t) => t.readyState === 'live');
+      if (sourceCamTrack) {
+        try {
+          const clonedCamTrack = sourceCamTrack.clone();
+          const camRecStream = new MediaStream([clonedCamTrack]);
+          webcamRecStreamRef.current = camRecStream;
+          const camMime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(
+            (m) => MediaRecorder.isTypeSupported(m)
+          );
+          webcamRecorder = camMime
+            ? new MediaRecorder(camRecStream, { mimeType: camMime, videoBitsPerSecond: 1_800_000 })
+            : new MediaRecorder(camRecStream, { videoBitsPerSecond: 1_800_000 });
+          webcamRecorderRef.current = webcamRecorder;
+          webcamRecorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              webcamChunksRef.current.push(ev.data);
+            }
+          };
+          webcamStopPromise = new Promise<void>((resolve) => {
+            if (!webcamRecorder) return resolve();
+            webcamRecorder.onstop = () => resolve();
+          });
+        } catch {
+          webcamRecorder = null;
+          webcamStopPromise = null;
+          webcamRecStreamRef.current?.getTracks().forEach((t) => t.stop());
+          webcamRecStreamRef.current = null;
+        }
+      }
+
       recorder.onstop = async () => {
         if (cursorPollId !== null) {
           window.clearInterval(cursorPollId);
           cursorPollId = null;
         }
+        if (webcamRecorder && webcamRecorder.state !== 'inactive') {
+          try {
+            webcamRecorder.stop();
+          } catch {
+            // ignore
+          }
+          if (webcamStopPromise) {
+            await Promise.race([
+              webcamStopPromise,
+              new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+            ]);
+          }
+        }
         kadrDesktop?.stopCursorTracker?.().catch(() => {});
         kadrDesktop?.prepareCaptureTarget?.(null).catch(() => {});
         const wasCancelled = isCancellingRef.current;
+        const webcamChunksSnapshot = [...webcamChunksRef.current];
+        const webcamMimeSnapshot = webcamRecorder?.mimeType || 'video/webm';
         cleanupStreams();
         setIsRecording(false);
         setIsPaused(false);
@@ -549,17 +611,36 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         const blob = new Blob(chunksRef.current, { type: mime });
         const url = URL.createObjectURL(blob);
 
+        let recordedWebcam: RecordedWebcamClip | null = null;
+        if (webcamChunksSnapshot.length > 0) {
+          try {
+            const camBlob = new Blob(webcamChunksSnapshot, { type: webcamMimeSnapshot });
+            const camUrl = URL.createObjectURL(camBlob);
+            const camMeta = await probeVideoMetadata(camUrl, Math.max(1, elapsedSecondsRef.current));
+            recordedWebcam = {
+              url: camUrl,
+              width: camMeta.width,
+              height: camMeta.height,
+            };
+          } catch {
+            recordedWebcam = null;
+          }
+        }
+
         const probed = await probeVideoMetadata(url, Math.max(1, elapsedSecondsRef.current));
-        onComplete({
-          url,
-          name: `screen-recording-${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.webm`,
-          width: probed.width,
-          height: probed.height,
-          duration: probed.duration,
-          hasAudio: hasAnyAudio,
-          origin: 'recorded',
-          cursorTrack: recordedCursorTrack.length > 0 ? recordedCursorTrack : undefined,
-        });
+        onComplete(
+          {
+            url,
+            name: `screen-recording-${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.webm`,
+            width: probed.width,
+            height: probed.height,
+            duration: probed.duration,
+            hasAudio: hasAnyAudio,
+            origin: 'recorded',
+            cursorTrack: recordedCursorTrack.length > 0 ? recordedCursorTrack : undefined,
+          },
+          recordedWebcam
+        );
         setElapsedSeconds(0);
       };
 
@@ -570,6 +651,13 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }
       };
 
+      if (webcamRecorder) {
+        try {
+          webcamRecorder.start(250);
+        } catch {
+          // Ignore secondary webcam recorder failure
+        }
+      }
       recorder.start(250);
       setIsRecording(true);
       setIsPaused(false);
@@ -602,6 +690,13 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   );
 
   const stopRecording = useCallback(() => {
+    if (webcamRecorderRef.current && webcamRecorderRef.current.state !== 'inactive') {
+      try {
+        webcamRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
@@ -610,6 +705,13 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   const cancelRecording = useCallback(() => {
     isCancellingRef.current = true;
     setCountdown(null);
+    if (webcamRecorderRef.current && webcamRecorderRef.current.state !== 'inactive') {
+      try {
+        webcamRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     } else {
@@ -623,17 +725,20 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   const togglePause = useCallback(() => {
     const rec = mediaRecorderRef.current;
     if (!rec) return;
+    const camRec = webcamRecorderRef.current;
     const kadrDesktop = (window as unknown as {
       kadrDesktop?: { setCursorTrackerPaused?: (paused: boolean) => Promise<boolean> };
     }).kadrDesktop;
     if (rec.state === 'recording') {
       rec.pause();
+      if (camRec && camRec.state === 'recording') camRec.pause();
       pauseStartedRef.current = performance.now();
       setIsPaused(true);
       kadrDesktop?.setCursorTrackerPaused?.(true).catch(() => {});
     } else if (rec.state === 'paused') {
       pausedAccumRef.current += performance.now() - pauseStartedRef.current;
       rec.resume();
+      if (camRec && camRec.state === 'paused') camRec.resume();
       setIsPaused(false);
       kadrDesktop?.setCursorTrackerPaused?.(false).catch(() => {});
     }

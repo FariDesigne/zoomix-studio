@@ -1,4 +1,4 @@
-import { Language } from '../types/studio';
+import { Language, ShortcutActionId } from '../types/studio';
 
 export interface Translations {
   brandName: string;
@@ -6,6 +6,10 @@ export interface Translations {
   navSaveProject: string;
   navStyle: string;
   langSwitch: string;
+  themeLightLabel: string;
+  themeDarkLabel: string;
+  switchToLightTheme: string;
+  switchToDarkTheme: string;
   exportCta: string;
 
   // Empty / Source Stage
@@ -88,9 +92,67 @@ export interface Translations {
   // Inspector Tabs
   tabZoom: string;
   tabEffects: string;
+  tabOverlay: string;
+  tabAudio: string;
   tabFrame: string;
   tabBackground: string;
   tabCursor: string;
+
+  // Fullscreen & Keyboard Shortcuts
+  fullscreenPreviewBtn: string;
+  exitFullscreenBtn: string;
+  shortcutsBtn: string;
+  shortcutsModalTitle: string;
+  shortcutsModalSubtitle: string;
+  shortcutsResetBtn: string;
+  shortcutsPressKeyHint: string;
+  shortcutActionLabels: Record<ShortcutActionId, string>;
+
+  // Callouts & Annotations
+  calloutTrackLabel: string;
+  addCalloutTextBtn: string;
+  addCalloutArrowBtn: string;
+  addCalloutBoxBtn: string;
+  calloutTextTag: string;
+  calloutArrowTag: string;
+  calloutBoxTag: string;
+  calloutTextLabel: string;
+  calloutFontSizeLabel: string;
+  calloutTextColorLabel: string;
+  calloutBgColorLabel: string;
+  calloutBgOpacityLabel: string;
+  calloutStrokeWidthLabel: string;
+  calloutRadiusLabel: string;
+  calloutDragHint: string;
+  calloutArrowHint: string;
+
+  // Advanced Audio & BGM
+  audioSectionTitle: string;
+  audioSourceVolumeLabel: string;
+  audioFadeInLabel: string;
+  audioFadeOutLabel: string;
+  audioBgmTitle: string;
+  audioBgmUploadBtn: string;
+  audioBgmReplaceBtn: string;
+  audioBgmRemoveBtn: string;
+  audioBgmVolumeLabel: string;
+  audioBgmReplaceOriginalLabel: string;
+  audioBgmLoopLabel: string;
+  audioNoTrackNotice: string;
+
+  // 5 Zoomix Transitions
+  zoomTransitionTitle: string;
+  zoomTransitionIntroLabel: string;
+  zoomTransitionSeamLabel: (index: number) => string;
+  zoomTransitionOutroLabel: string;
+  zoomTransitionDurationLabel: string;
+  zoomTransitionNone: string;
+  zoomTransitionInPunch: string;
+  zoomTransitionOutReveal: string;
+  zoomTransitionWhipPan: string;
+  zoomTransitionTiltSpin: string;
+  zoomTransitionPortalBlur: string;
+  zoomTransitionClearBtn: string;
 
   // Timeline Tools (Cut, Spotlight, Blur)
   timelineZoomLabel: string;
@@ -115,6 +177,48 @@ export interface Translations {
   blurTargetLabel: string;
   blurTargetInside: string;
   blurTargetOutside: string;
+
+  // Media Overlay & Webcam
+  mediaOverlayTitle: string;
+  mediaOverlaySubtitle: string;
+  mediaOverlayEnableLabel: string;
+  mediaOverlayAddWebcam: string;
+  mediaOverlayAddImage: string;
+  mediaOverlayAddVideo: string;
+  mediaOverlayEmptyTitle: string;
+  mediaOverlayEmptyBody: string;
+  mediaOverlayDragHint: string;
+  mediaOverlayLayersLabel: string;
+  mediaOverlayCameraLabel: string;
+  mediaOverlayDefaultCamera: string;
+  mediaOverlayStopCam: string;
+  mediaOverlayStartCam: string;
+  mediaOverlayMirrorLabel: string;
+  mediaOverlaySizeLabel: string;
+  mediaOverlayRadiusLabel: string;
+  mediaOverlayBorderWidthLabel: string;
+  mediaOverlayBorderColorLabel: string;
+  mediaOverlayShadowLabel: string;
+  mediaOverlayOpacityLabel: string;
+  mediaOverlayPositionLabel: string;
+  mediaOverlayAlwaysVisible: string;
+  mediaOverlayLoopLabel: string;
+  mediaOverlayMuteLabel: string;
+  mediaOverlayWebcamTag: string;
+  mediaOverlayImageTag: string;
+  mediaOverlayVideoTag: string;
+  mediaOverlayPermissionError: string;
+  mediaOverlaySnapBR: string;
+  mediaOverlaySnapBL: string;
+  mediaOverlaySnapTR: string;
+  mediaOverlaySnapTL: string;
+  mediaOverlaySnapCenter: string;
+  mediaOverlaySetupHint: string;
+  mediaOverlayTrackLabel: string;
+  splitMediaOverlayBtn: string;
+  splitMediaDisabledHint: string;
+  cursorTabLabel: string;
+  overlayTabLabel: string;
   spotlightIntensityLabel: string;
   blurIntensityLabel: string;
   effectFeatherLabel: string;
@@ -164,6 +268,10 @@ export interface Translations {
   whooshVolumeLabel: string;
   whooshPreviewBtn: string;
   whooshApplyAllBtn: string;
+  whooshAddCustomBtn: string;
+  whooshReplaceCustomBtn: string;
+  whooshCustomActiveLabel: string;
+  whooshRemoveCustomTitle: string;
 
   // Frame Inspector
   aspectRatioLabel: string;
@@ -177,6 +285,14 @@ export interface Translations {
   paddingLabel: string;
   radiusLabel: string;
   shadowLabel: string;
+  shadowPositionLabel: string;
+  shadowPosCenter: string;
+  shadowPosBottom: string;
+  shadowPosTop: string;
+  shadowPosRight: string;
+  shadowPosLeft: string;
+  shadowPosXLabel: string;
+  shadowPosYLabel: string;
   windowBarLabel: string;
   windowBarThemeDark: string;
   windowBarThemeLight: string;
@@ -271,7 +387,13 @@ export interface Translations {
   licenseInputLabel: string;
   licensePlaceholder: string;
   licenseActivateBtn: string;
+  licenseActivatingBtn: string;
+  licenseHardwareIdLabel: string;
   licenseInvalidError: string;
+  licenseNotFoundError: string;
+  licenseBoundOtherDeviceError: string;
+  licenseRevokedError: string;
+  licenseNetworkError: string;
   licenseSuccessTitle: string;
   licenseSuccessBody: string;
   licenseActiveKeyLabel: string;
@@ -290,6 +412,10 @@ const ar: Translations = {
   navSaveProject: 'حفظ المشروع',
   navStyle: 'إعادة التنسيق',
   langSwitch: 'English',
+  themeLightLabel: 'نهاري',
+  themeDarkLabel: 'داكن',
+  switchToLightTheme: 'التبديل إلى الوضع النهاري المريح',
+  switchToDarkTheme: 'التبديل إلى الوضع الداكن',
   exportCta: 'تصدير الفيديو',
 
   heroTitle: 'اصنع شروحات شاشة بحركة زوم سينمائية',
@@ -344,7 +470,7 @@ const ar: Translations = {
   pauseLabel: 'إيقاف',
   addZoomHere: 'زوم',
   pickFocusPoint: 'تحديد نقطة التركيز',
-  pickingFocusHint: 'انقر أو اسحب داخل الشاشة لتوجيه الزوم (Esc للإنهاء)',
+  pickingFocusHint: 'انقر أو اسحب داخل الشاشة لتوجيه الزوم (Enter للإنهاء)',
   traceCursorBtn: 'تتبع الماوس مباشرة',
   tracingCursorHint: 'شغّل الفيديو أو اسحب/انقر فوق الشاشة لتسجيل مسار المؤشر (Esc للإنهاء)',
   followCursorInZoomLabel: 'متابعة عدسة الزوم لحركة المؤشر',
@@ -370,9 +496,71 @@ const ar: Translations = {
 
   tabZoom: 'الزوم',
   tabEffects: 'التأثيرات',
+  tabOverlay: 'الكاميرا',
+  tabAudio: 'الصوت',
   tabFrame: 'الإطار',
   tabBackground: 'الخلفية',
   tabCursor: 'المؤشر',
+
+  fullscreenPreviewBtn: 'ملء الشاشة',
+  exitFullscreenBtn: 'إنهاء ملء الشاشة',
+  shortcutsBtn: 'الاختصارات',
+  shortcutsModalTitle: 'اختصارات لوحة المفاتيح السريعة',
+  shortcutsModalSubtitle: 'انقر على أي اختصار ثم اضغط المفتاح الجديد لتخصيصه',
+  shortcutsResetBtn: 'استعادة الافتراضي',
+  shortcutsPressKeyHint: 'اضغط مفتاحاً...',
+  shortcutActionLabels: {
+    playPause: 'تشغيل / إيقاف مؤقت',
+    splitClip: 'قص المقطع عند المؤشر',
+    addZoom: 'إضافة زوم سريع عند المؤشر',
+    prevFrame: 'رجوع إطاراً واحداً',
+    nextFrame: 'تقدّم إطاراً واحداً',
+    toggleMute: 'كتم / تشغيل الصوت',
+    toggleFullscreen: 'معاينة بملء الشاشة',
+  },
+
+  calloutTrackLabel: 'الشروحات',
+  addCalloutTextBtn: 'نص',
+  addCalloutArrowBtn: 'سهم',
+  addCalloutBoxBtn: 'مربع تمييز',
+  calloutTextTag: 'نص توضيحي',
+  calloutArrowTag: 'سهم إشارة',
+  calloutBoxTag: 'مربع تمييز',
+  calloutTextLabel: 'النص المعروض',
+  calloutFontSizeLabel: 'حجم الخط',
+  calloutTextColorLabel: 'لون العنصر / النص',
+  calloutBgColorLabel: 'لون الخلفية',
+  calloutBgOpacityLabel: 'شفافية الخلفية',
+  calloutStrokeWidthLabel: 'سماكة الخط',
+  calloutRadiusLabel: 'استدارة الزوايا',
+  calloutDragHint: 'اسحب الشرح مباشرة على الشاشة لتغيير موضعه',
+  calloutArrowHint: 'اسحب دائرة البداية أو رأس السهم مباشرة على الشاشة',
+
+  audioSectionTitle: 'التحكم المتقدم في الصوت',
+  audioSourceVolumeLabel: 'مستوى الصوت الأصلي',
+  audioFadeInLabel: 'تدرج دخول الصوت (Fade In)',
+  audioFadeOutLabel: 'تدرج خروج الصوت (Fade Out)',
+  audioBgmTitle: 'موسيقى خلفية مدمجة',
+  audioBgmUploadBtn: 'رفع ملف موسيقى خلفية',
+  audioBgmReplaceBtn: 'تغيير الملف',
+  audioBgmRemoveBtn: 'إزالة',
+  audioBgmVolumeLabel: 'مستوى موسيقى الخلفية',
+  audioBgmReplaceOriginalLabel: 'استبدال الصوت الأصلي بالكامل',
+  audioBgmLoopLabel: 'تكرار موسيقى الخلفية تلقائياً',
+  audioNoTrackNotice: 'الفيديو الأصلي صامت؛ يمكنك إضافة موسيقى خلفية أدناه.',
+
+  zoomTransitionTitle: 'انتقالات الزوم (Zoomix)',
+  zoomTransitionIntroLabel: 'انتقال بداية الفيديو',
+  zoomTransitionSeamLabel: (index) => `انتقال القص #${index}`,
+  zoomTransitionOutroLabel: 'انتقال نهاية الفيديو',
+  zoomTransitionDurationLabel: 'مدة الانتقال',
+  zoomTransitionNone: 'بدون انتقال',
+  zoomTransitionInPunch: 'زوم اندفاعي للداخل',
+  zoomTransitionOutReveal: 'زوم كشف للخارج',
+  zoomTransitionWhipPan: 'انزلاق زوم خاطف',
+  zoomTransitionTiltSpin: 'التفاف زوم 3D',
+  zoomTransitionPortalBlur: 'بوابة زوم ضبابية',
+  zoomTransitionClearBtn: 'إزالة الانتقال',
 
   timelineZoomLabel: 'تكبير الخط الزمني',
   splitClipBtn: 'قص المقطع',
@@ -402,6 +590,47 @@ const ar: Translations = {
   effectRadiusLabel: 'استدارة الزوايا',
   effectFadeLabel: 'مدة الظهور والاختفاء',
   onCanvasDragHint: 'اسحب الشكل لتحريكه أو اسحب الحواف لتغيير حجمه بالماوس',
+
+  mediaOverlayTitle: 'طبقة الكاميرا / صورة / فيديو',
+  mediaOverlaySubtitle: 'أضف كاميرا ويب أو شعار أو فيديو فوق الشاشة واسحبه لأي مكان',
+  mediaOverlayEnableLabel: 'تضمين طبقة كاميرا / وسائط فوق التسجيل',
+  mediaOverlayAddWebcam: 'كاميرا ويب',
+  mediaOverlayAddImage: 'صورة',
+  mediaOverlayAddVideo: 'فيديو',
+  mediaOverlayEmptyTitle: 'لا توجد طبقات وسائط بعد',
+  mediaOverlayEmptyBody: 'أضف كاميرا ويب مباشرة أو صورة أو مقطع فيديو ليظهر فوق الشاشة مع إمكانية السحب وتغيير الشكل والحجم.',
+  mediaOverlayDragHint: 'اسحب العنصر مباشرة على الشاشة أو استخدم مقابض الزوايا',
+  mediaOverlayLayersLabel: 'الطبقات المضافة',
+  mediaOverlayCameraLabel: 'اختيار الكاميرا',
+  mediaOverlayDefaultCamera: 'الكاميرا الافتراضية',
+  mediaOverlayStopCam: 'إيقاف الكاميرا',
+  mediaOverlayStartCam: 'تشغيل الكاميرا',
+  mediaOverlayMirrorLabel: 'عكس أفقي (مرآة)',
+  mediaOverlaySizeLabel: 'الحجم',
+  mediaOverlayRadiusLabel: 'استدارة الحواف',
+  mediaOverlayBorderWidthLabel: 'سمك الإطار',
+  mediaOverlayBorderColorLabel: 'لون الإطار',
+  mediaOverlayShadowLabel: 'ظل الطبقة',
+  mediaOverlayOpacityLabel: 'الشفافية',
+  mediaOverlayPositionLabel: 'تثبيت سريع للموضع',
+  mediaOverlayAlwaysVisible: 'إظهار طوال مدة الفيديو',
+  mediaOverlayLoopLabel: 'تكرار تلقائي',
+  mediaOverlayMuteLabel: 'كتم صوت الفيديو',
+  mediaOverlayWebcamTag: 'كاميرا ويب',
+  mediaOverlayImageTag: 'صورة',
+  mediaOverlayVideoTag: 'فيديو',
+  mediaOverlayPermissionError: 'تعذر الوصول إلى كاميرا الويب. تحقق من صلاحيات الكاميرا.',
+  mediaOverlaySnapBR: 'أسفل يمين',
+  mediaOverlaySnapBL: 'أسفل يسار',
+  mediaOverlaySnapTR: 'أعلى يمين',
+  mediaOverlaySnapTL: 'أعلى يسار',
+  mediaOverlaySnapCenter: 'وسط',
+  mediaOverlaySetupHint: 'الكاميرا أو الوسائط المفعّلة هنا ستظهر فوق التسجيل وتبقى قابلة للتحريك وتغيير الشكل بعد التسجيل أيضاً.',
+  mediaOverlayTrackLabel: 'طبقات الوسائط',
+  splitMediaOverlayBtn: 'قص الطبقة',
+  splitMediaDisabledHint: 'حرّك المؤشر داخل الطبقة للقص',
+  cursorTabLabel: 'المؤشر والنقرات',
+  overlayTabLabel: 'كاميرا / طبقة وسائط',
 
   noSegmentSelectedTitle: 'اختر فترة زوم أو أضف واحدة',
   noSegmentSelectedBody: 'انقر على كتلة زوم في الخط الزمني لتعديلها أو أضف نقطة جديدة.',
@@ -444,6 +673,10 @@ const ar: Translations = {
   whooshVolumeLabel: 'مستوى الصوت',
   whooshPreviewBtn: 'معاينة',
   whooshApplyAllBtn: 'تطبيق على الكل',
+  whooshAddCustomBtn: 'إضافة صوت',
+  whooshReplaceCustomBtn: 'تغيير',
+  whooshCustomActiveLabel: 'مخصص',
+  whooshRemoveCustomTitle: 'إزالة الصوت المخصص',
 
   aspectRatioLabel: 'أبعاد الإطار النهائي',
   aspectAuto: 'تلقائي',
@@ -456,6 +689,14 @@ const ar: Translations = {
   paddingLabel: 'الهوامش الخارجية',
   radiusLabel: 'استدارة الزوايا',
   shadowLabel: 'قوة الظل',
+  shadowPositionLabel: 'وضعية الظل',
+  shadowPosCenter: 'وسط',
+  shadowPosBottom: 'تحت',
+  shadowPosTop: 'فوق',
+  shadowPosRight: 'يمين',
+  shadowPosLeft: 'يسار',
+  shadowPosXLabel: 'يسار / يمين (X)',
+  shadowPosYLabel: 'فوق / تحت (Y)',
   windowBarLabel: 'شريط نافذة علوي',
   windowBarThemeDark: 'داكن',
   windowBarThemeLight: 'فاتح',
@@ -548,15 +789,24 @@ const ar: Translations = {
   licenseModalTitle: 'تفعيل Zoomix Studio Pro',
   licenseFeatureNotice: (feature) =>
     `ميزة (${feature}) متاحة في النسخة الكاملة فقط. أدخل مفتاح التفعيل لفتحها فوراً.`,
-  licenseInputLabel: 'مفتاح التفعيل (ZMX-XXXX-YY)',
-  licensePlaceholder: 'ZMX-XXXX-YY',
+  licenseInputLabel: 'مفتاح التفعيل',
+  licensePlaceholder: 'أدخل مفتاح التفعيل هنا',
   licenseActivateBtn: 'تفعيل الآن',
-  licenseInvalidError: 'مفتاح التفعيل غير صحيح. تأكد من الصيغة ZMX-XXXX-YY.',
+  licenseActivatingBtn: 'جاري التحقق عبر الخادم...',
+  licenseHardwareIdLabel: 'معرّف هذا الجهاز (Hardware ID)',
+  licenseInvalidError: 'مفتاح التفعيل غير صحيح. تأكد من إدخال المفتاح بشكل صحيح.',
+  licenseNotFoundError: 'هذا المفتاح غير مسجّل في قاعدة البيانات أو غير صالح.',
+  licenseBoundOtherDeviceError:
+    'تم تفعيل هذا المفتاح مسبقاً على جهاز آخر. كل مفتاح مخصص لجهاز واحد فقط.',
+  licenseRevokedError: 'تم إيقاف هذا المفتاح من قِبل الإدارة.',
+  licenseNetworkError:
+    'تعذر الاتصال بخادم التفعيل (Firestore). تأكد من اتصالك بالإنترنت عند التفعيل لأول مرة.',
   licenseSuccessTitle: 'تم تفعيل النسخة الكاملة بنجاح',
   licenseSuccessBody:
     'تم فتح جميع الجودات العالية، 60 و 120 FPS، المدة غير المحدودة، وإزالة العلامة المائية.',
   licenseActiveKeyLabel: 'المفتاح المفعّل',
-  licenseOfflineNote: 'التحقق محلي بالكامل بدون إنترنت ويُحفظ التفعيل على جهازك للأبد.',
+  licenseOfflineNote:
+    'يُربط المفتاح بمعرّف هذا الجهاز تلقائياً عبر Firestore عند التفعيل الأول، ويعمل بعدها على هذا الجهاز فقط.',
   proBenefits: [
     'تصدير بدون علامة مائية نهائياً',
     'مدة تسجيل وتصدير مفتوحة بدون حد 60 ثانية',
@@ -578,6 +828,10 @@ const en: Translations = {
   navSaveProject: 'Save Project',
   navStyle: 'Reset Style',
   langSwitch: 'العربية',
+  themeLightLabel: 'Day',
+  themeDarkLabel: 'Dark',
+  switchToLightTheme: 'Switch to Soft Daylight Theme',
+  switchToDarkTheme: 'Switch to Dark Studio Theme',
   exportCta: 'Export Video',
 
   heroTitle: 'Create Screen Tutorials with Smooth Studio Zoom',
@@ -632,7 +886,7 @@ const en: Translations = {
   pauseLabel: 'Pause',
   addZoomHere: 'Zoom',
   pickFocusPoint: 'Pick Focus Point',
-  pickingFocusHint: 'Click or drag on the preview to aim zoom (Esc to exit)',
+  pickingFocusHint: 'Click or drag on the preview to aim zoom (Enter to finish)',
   traceCursorBtn: 'Trace Cursor Live',
   tracingCursorHint: 'Play or click/drag to record cursor path (Esc to exit)',
   followCursorInZoomLabel: 'Zoom lens follows cursor track',
@@ -658,9 +912,71 @@ const en: Translations = {
 
   tabZoom: 'Zoom',
   tabEffects: 'Effects',
+  tabOverlay: 'Overlay',
+  tabAudio: 'Audio',
   tabFrame: 'Frame',
   tabBackground: 'Bg',
   tabCursor: 'Cursor',
+
+  fullscreenPreviewBtn: 'Fullscreen',
+  exitFullscreenBtn: 'Exit Fullscreen',
+  shortcutsBtn: 'Shortcuts',
+  shortcutsModalTitle: 'Customizable Quick Shortcuts',
+  shortcutsModalSubtitle: 'Click any shortcut badge then press a new key to rebind it',
+  shortcutsResetBtn: 'Reset Defaults',
+  shortcutsPressKeyHint: 'Press a key...',
+  shortcutActionLabels: {
+    playPause: 'Play / Pause',
+    splitClip: 'Split Clip at Playhead',
+    addZoom: 'Quick Add Zoom',
+    prevFrame: 'Step Previous Frame',
+    nextFrame: 'Step Next Frame',
+    toggleMute: 'Toggle Mute',
+    toggleFullscreen: 'Fullscreen Preview',
+  },
+
+  calloutTrackLabel: 'Callouts',
+  addCalloutTextBtn: 'Text',
+  addCalloutArrowBtn: 'Arrow',
+  addCalloutBoxBtn: 'Highlight Box',
+  calloutTextTag: 'Text Label',
+  calloutArrowTag: 'Pointer Arrow',
+  calloutBoxTag: 'Highlight Box',
+  calloutTextLabel: 'Label Text',
+  calloutFontSizeLabel: 'Font Size',
+  calloutTextColorLabel: 'Accent / Text Color',
+  calloutBgColorLabel: 'Backdrop Color',
+  calloutBgOpacityLabel: 'Backdrop Opacity',
+  calloutStrokeWidthLabel: 'Stroke Width',
+  calloutRadiusLabel: 'Corner Radius',
+  calloutDragHint: 'Drag directly on the canvas to position',
+  calloutArrowHint: 'Drag arrow tail or arrowhead directly on the canvas',
+
+  audioSectionTitle: 'Advanced Audio Controls',
+  audioSourceVolumeLabel: 'Original Audio Volume',
+  audioFadeInLabel: 'Audio Fade In',
+  audioFadeOutLabel: 'Audio Fade Out',
+  audioBgmTitle: 'Background Music Track',
+  audioBgmUploadBtn: 'Upload Background Music',
+  audioBgmReplaceBtn: 'Replace Track',
+  audioBgmRemoveBtn: 'Remove',
+  audioBgmVolumeLabel: 'Music Volume',
+  audioBgmReplaceOriginalLabel: 'Replace Original Audio Completely',
+  audioBgmLoopLabel: 'Loop Background Music',
+  audioNoTrackNotice: 'Source clip has no audio track; you can still add background music below.',
+
+  zoomTransitionTitle: 'Zoomix Cut & Edge Transitions',
+  zoomTransitionIntroLabel: 'Opening Video Transition',
+  zoomTransitionSeamLabel: (index) => `Cut Seam #${index} Transition`,
+  zoomTransitionOutroLabel: 'Closing Video Transition',
+  zoomTransitionDurationLabel: 'Transition Duration',
+  zoomTransitionNone: 'None',
+  zoomTransitionInPunch: 'Zoom-In Punch',
+  zoomTransitionOutReveal: 'Zoom-Out Reveal',
+  zoomTransitionWhipPan: 'Zoom Whip Pan',
+  zoomTransitionTiltSpin: '3D Tilt Zoom Spin',
+  zoomTransitionPortalBlur: 'Zoom Portal Blur',
+  zoomTransitionClearBtn: 'Remove Transition',
 
   timelineZoomLabel: 'Timeline Zoom',
   splitClipBtn: 'Split',
@@ -690,6 +1006,47 @@ const en: Translations = {
   effectRadiusLabel: 'Corner Radius',
   effectFadeLabel: 'Fade Duration',
   onCanvasDragHint: 'Drag shape to move or drag handles to resize with mouse',
+
+  mediaOverlayTitle: 'Webcam / Image / Video Overlay',
+  mediaOverlaySubtitle: 'Place a live webcam, logo image, or video anywhere over your screen',
+  mediaOverlayEnableLabel: 'Include Webcam / Media Overlay in capture',
+  mediaOverlayAddWebcam: 'Webcam',
+  mediaOverlayAddImage: 'Image',
+  mediaOverlayAddVideo: 'Video',
+  mediaOverlayEmptyTitle: 'No media overlays yet',
+  mediaOverlayEmptyBody: 'Add a live webcam feed, logo image, or video clip to float over your canvas with custom shape, size, and position.',
+  mediaOverlayDragHint: 'Drag directly on preview or resize from corners',
+  mediaOverlayLayersLabel: 'Overlay Layers',
+  mediaOverlayCameraLabel: 'Camera Device',
+  mediaOverlayDefaultCamera: 'Default Camera',
+  mediaOverlayStopCam: 'Stop Camera',
+  mediaOverlayStartCam: 'Start Camera',
+  mediaOverlayMirrorLabel: 'Mirror Horizontally',
+  mediaOverlaySizeLabel: 'Overlay Size',
+  mediaOverlayRadiusLabel: 'Corner Radius',
+  mediaOverlayBorderWidthLabel: 'Border Width',
+  mediaOverlayBorderColorLabel: 'Border Color',
+  mediaOverlayShadowLabel: 'Drop Shadow',
+  mediaOverlayOpacityLabel: 'Opacity',
+  mediaOverlayPositionLabel: 'Quick Snap Position',
+  mediaOverlayAlwaysVisible: 'Show for entire video',
+  mediaOverlayLoopLabel: 'Loop Video',
+  mediaOverlayMuteLabel: 'Mute Video Audio',
+  mediaOverlayWebcamTag: 'Webcam',
+  mediaOverlayImageTag: 'Image',
+  mediaOverlayVideoTag: 'Video',
+  mediaOverlayPermissionError: 'Could not access webcam. Please check camera permissions.',
+  mediaOverlaySnapBR: 'Bottom Right',
+  mediaOverlaySnapBL: 'Bottom Left',
+  mediaOverlaySnapTR: 'Top Right',
+  mediaOverlaySnapTL: 'Top Left',
+  mediaOverlaySnapCenter: 'Center',
+  mediaOverlaySetupHint: 'Enabled webcam or media appears live over your setup and stays editable as a flexible layer after capture.',
+  mediaOverlayTrackLabel: 'Media Layers',
+  splitMediaOverlayBtn: 'Split Overlay',
+  splitMediaDisabledHint: 'Move playhead inside overlay to split',
+  cursorTabLabel: 'Cursor & Clicks',
+  overlayTabLabel: 'Webcam / Overlay',
 
   noSegmentSelectedTitle: 'Select or add a zoom segment',
   noSegmentSelectedBody: 'Click a zoom block on the timeline to edit it, or add a new one.',
@@ -732,6 +1089,10 @@ const en: Translations = {
   whooshVolumeLabel: 'Volume',
   whooshPreviewBtn: 'Preview',
   whooshApplyAllBtn: 'Apply to all',
+  whooshAddCustomBtn: 'Add sound',
+  whooshReplaceCustomBtn: 'Replace',
+  whooshCustomActiveLabel: 'Custom',
+  whooshRemoveCustomTitle: 'Remove custom sound',
 
   aspectRatioLabel: 'Output Aspect Ratio',
   aspectAuto: 'Auto',
@@ -744,6 +1105,14 @@ const en: Translations = {
   paddingLabel: 'Outer Margin',
   radiusLabel: 'Corner Radius',
   shadowLabel: 'Shadow Depth',
+  shadowPositionLabel: 'Shadow Position',
+  shadowPosCenter: 'Center',
+  shadowPosBottom: 'Bottom',
+  shadowPosTop: 'Top',
+  shadowPosRight: 'Right',
+  shadowPosLeft: 'Left',
+  shadowPosXLabel: 'Left / Right (X)',
+  shadowPosYLabel: 'Top / Bottom (Y)',
   windowBarLabel: 'Window Header Bar',
   windowBarThemeDark: 'Dark',
   windowBarThemeLight: 'Light',
@@ -836,15 +1205,24 @@ const en: Translations = {
   licenseModalTitle: 'Activate Zoomix Studio Pro',
   licenseFeatureNotice: (feature) =>
     `(${feature}) is available in the Full Pro Version. Enter your license key to unlock it immediately.`,
-  licenseInputLabel: 'License Key (ZMX-XXXX-YY)',
-  licensePlaceholder: 'ZMX-XXXX-YY',
+  licenseInputLabel: 'License Key',
+  licensePlaceholder: 'Enter your license key here',
   licenseActivateBtn: 'Activate Now',
-  licenseInvalidError: 'Invalid license key. Check the ZMX-XXXX-YY format.',
+  licenseActivatingBtn: 'Verifying with server...',
+  licenseHardwareIdLabel: 'Device Hardware ID',
+  licenseInvalidError: 'Invalid license key. Please check your key and try again.',
+  licenseNotFoundError: 'This license key was not found in the database.',
+  licenseBoundOtherDeviceError:
+    'This license key is already bound to another device. Each key works on one device only.',
+  licenseRevokedError: 'This license key has been revoked.',
+  licenseNetworkError:
+    'Could not reach the activation server. Please check your internet connection for first-time activation.',
   licenseSuccessTitle: 'Full Pro Version Activated',
   licenseSuccessBody:
     'All high resolutions, 60 & 120 FPS, unlimited duration, and watermark-free exports are now unlocked.',
   licenseActiveKeyLabel: 'Activated Key',
-  licenseOfflineNote: 'Verified 100% offline and saved permanently on your computer.',
+  licenseOfflineNote:
+    'Bound automatically to this device Hardware ID via Firestore on first activation; locked to this machine.',
   proBenefits: [
     'Watermark-free video exports',
     'Unlimited recording & export length (no 60s cap)',

@@ -125,51 +125,118 @@ export function unprojectCanvasPointToCardLocal(
   return { localX: ux, localY: uy };
 }
 
+function buildLocalRoundedRectPerimeter(
+  hw: number,
+  hh: number,
+  r: number
+): Array<{ x: number; y: number }> {
+  const safeHw = Math.max(1, hw);
+  const safeHh = Math.max(1, hh);
+  const safeR = Math.max(0, Math.min(r, safeHw, safeHh));
+  const points: Array<{ x: number; y: number }> = [];
+  if (safeR <= 0.5) {
+    points.push(
+      { x: -safeHw, y: -safeHh },
+      { x: safeHw, y: -safeHh },
+      { x: safeHw, y: safeHh },
+      { x: -safeHw, y: safeHh }
+    );
+    return points;
+  }
+  const arcSteps = 12;
+  const cornerCenters = [
+    { cx: -safeHw + safeR, cy: -safeHh + safeR, startAngle: Math.PI, endAngle: Math.PI * 1.5 },
+    { cx: safeHw - safeR, cy: -safeHh + safeR, startAngle: Math.PI * 1.5, endAngle: Math.PI * 2 },
+    { cx: safeHw - safeR, cy: safeHh - safeR, startAngle: 0, endAngle: Math.PI * 0.5 },
+    { cx: -safeHw + safeR, cy: safeHh - safeR, startAngle: Math.PI * 0.5, endAngle: Math.PI },
+  ];
+  for (const c of cornerCenters) {
+    for (let i = 0; i <= arcSteps; i++) {
+      const angle = c.startAngle + ((c.endAngle - c.startAngle) * i) / arcSteps;
+      points.push({
+        x: c.cx + Math.cos(angle) * safeR,
+        y: c.cy + Math.sin(angle) * safeR,
+      });
+    }
+  }
+  return points;
+}
+
+function traceProjectedPolygon(
+  ctx: CanvasRenderingContext2D,
+  points: Array<{ x: number; y: number }>
+): void {
+  points.forEach((c, idx) => {
+    if (idx === 0) ctx.moveTo(c.x, c.y);
+    else ctx.lineTo(c.x, c.y);
+  });
+  ctx.closePath();
+}
+
 export function drawProjected3DShadow(
   ctx: CanvasRenderingContext2D,
   params: Perspective3DParams,
   shadowIntensity: number,
   cornerRadius: number,
-  scaleToRef: number
+  scaleToRef: number,
+  shadowOffsetX = 0,
+  shadowOffsetY = 0.5,
+  canvasWidth = ctx.canvas.width,
+  canvasHeight = ctx.canvas.height
 ): void {
   if (shadowIntensity <= 0.01) return;
   const hw = params.cardWidth / 2;
   const hh = params.cardHeight / 2;
+  const r = Math.max(0, Math.min(cornerRadius, hw, hh));
 
-  const corners = [
-    projectCardCornerToCanvas(-hw, -hh, params),
-    projectCardCornerToCanvas(hw, -hh, params),
-    projectCardCornerToCanvas(hw, hh, params),
-    projectCardCornerToCanvas(-hw, hh, params),
-  ];
+  const localPerimeter = buildLocalRoundedRectPerimeter(hw, hh, r);
+  const projectedCard = localPerimeter.map((p) => projectCardCornerToCanvas(p.x, p.y, params));
 
-  // Shift shadow dynamically opposite the tilt to create grounded 3D depth
-  const tiltShiftX = -params.rotateYDeg * 0.95 * scaleToRef;
-  const tiltShiftY = (26 + Math.max(0, params.rotateXDeg) * 0.85) * shadowIntensity * scaleToRef;
+  // Keep shadow caster strictly inside the clipped-out card perimeter in local space so no
+  // unblurred black edge ever leaks outside at any 3D tilt angle or cardScale size.
+  const localInset = Math.min(2.5, hw * 0.04, hh * 0.04);
+  const casterPerimeter = buildLocalRoundedRectPerimeter(
+    Math.max(1, hw - localInset),
+    Math.max(1, hh - localInset),
+    Math.max(0, r - localInset)
+  );
+  const projectedCaster = casterPerimeter.map((p) => projectCardCornerToCanvas(p.x, p.y, params));
+
+  const maxOffset = 34 * shadowIntensity * scaleToRef;
+  const tiltShiftX = Math.round(-params.rotateYDeg * 0.55 * scaleToRef + shadowOffsetX * maxOffset);
+  const tiltShiftY = Math.round(
+    Math.max(0, params.rotateXDeg) * 0.45 * shadowIntensity * scaleToRef +
+      shadowOffsetY * maxOffset
+  );
 
   ctx.save();
   ctx.beginPath();
-  corners.forEach((c, idx) => {
-    const sx = c.x + tiltShiftX;
-    const sy = c.y + tiltShiftY;
-    if (idx === 0) ctx.moveTo(sx, sy);
-    else ctx.lineTo(sx, sy);
-  });
-  ctx.closePath();
+  ctx.rect(0, 0, canvasWidth, canvasHeight);
+  traceProjectedPolygon(ctx, projectedCard);
+  ctx.clip('evenodd');
 
-  ctx.shadowColor = `rgba(0, 0, 0, ${(0.58 * shadowIntensity).toFixed(2)})`;
-  ctx.shadowBlur = Math.round((56 + Math.abs(params.rotateYDeg) * 0.8) * shadowIntensity * scaleToRef);
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = Math.round(12 * shadowIntensity * scaleToRef);
-  ctx.fillStyle = `rgba(4, 6, 10, ${(0.34 * shadowIntensity).toFixed(2)})`;
+  // Pass 1: Controlled ambient spread
+  ctx.beginPath();
+  traceProjectedPolygon(ctx, projectedCaster);
+  ctx.fillStyle = '#000000';
+  ctx.shadowColor = `rgba(0, 0, 0, ${Math.min(0.88, 0.62 * shadowIntensity).toFixed(2)})`;
+  ctx.shadowBlur = Math.max(
+    1,
+    Math.round((52 + Math.abs(params.rotateYDeg) * 0.45) * shadowIntensity * scaleToRef)
+  );
+  ctx.shadowOffsetX = tiltShiftX;
+  ctx.shadowOffsetY = tiltShiftY;
   ctx.fill();
 
-  if (cornerRadius > 0) {
-    ctx.lineWidth = Math.min(8, cornerRadius * 0.25);
-    ctx.strokeStyle = `rgba(4, 6, 10, ${(0.22 * shadowIntensity).toFixed(2)})`;
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-  }
+  // Pass 2: Concentrated dark umbra hugging the video card edges
+  ctx.beginPath();
+  traceProjectedPolygon(ctx, projectedCaster);
+  ctx.shadowColor = `rgba(0, 0, 0, ${Math.min(0.95, 0.72 * shadowIntensity).toFixed(2)})`;
+  ctx.shadowBlur = Math.max(1, Math.round(16 * shadowIntensity * scaleToRef));
+  ctx.shadowOffsetX = Math.round(tiltShiftX * 0.35);
+  ctx.shadowOffsetY = Math.round(tiltShiftY * 0.35);
+  ctx.fill();
+
   ctx.restore();
 }
 

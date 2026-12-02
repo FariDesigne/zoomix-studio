@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Monitor, Upload, Play, Pause, Square, X, AlertCircle, ExternalLink, MousePointer, Lock } from 'lucide-react';
+import { Monitor, Upload, Play, Pause, Square, X, AlertCircle, ExternalLink, MousePointer, Lock, Camera } from 'lucide-react';
 import { Translations } from '../i18n/translations';
+import { CameraDeviceInfo, WebcamStatus } from '../hooks/useMediaOverlays';
 import { RecorderOptions } from '../hooks/useScreenRecorder';
 import {
   CursorConfig,
   DesktopCaptureSource,
   Language,
+  MediaOverlayLayer,
   RecordingQuality,
   SavedProjectSummary,
 } from '../types/studio';
 import { CapturePickerModal } from './CapturePickerModal';
 import { CursorStudioPanel } from './CursorStudioPanel';
+import { MediaOverlaySetupCard } from './MediaOverlaySetupCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SavedProjectsShelf } from './SavedProjectsShelf';
 
@@ -29,6 +32,21 @@ interface SourceHubProps {
   activeProjectId: string | null;
   cursor: CursorConfig;
   onUpdateCursor: (patch: Partial<CursorConfig>) => void;
+  mediaOverlays: MediaOverlayLayer[];
+  selectedMediaOverlayId: string | null;
+  webcamStream: MediaStream | null;
+  webcamStatus: WebcamStatus;
+  webcamError: string | null;
+  cameraDevices: CameraDeviceInfo[];
+  activeDeviceId: string;
+  onSelectMediaOverlay: (id: string | null) => void;
+  onAddWebcamOverlay: () => void;
+  onStopWebcamOverlay: () => void;
+  onSwitchCamera: (deviceId: string) => void;
+  onUploadMediaOverlayImage: (file: File) => void;
+  onUploadMediaOverlayVideo: (file: File) => void;
+  onUpdateMediaOverlay: (id: string, patch: Partial<MediaOverlayLayer>) => void;
+  onDeleteMediaOverlay: (id: string) => void;
   onStartRecording: (opts: RecorderOptions) => void;
   onStopRecording: () => void;
   onPauseToggle: () => void;
@@ -62,6 +80,21 @@ export const SourceHub: React.FC<SourceHubProps> = ({
   activeProjectId,
   cursor,
   onUpdateCursor,
+  mediaOverlays,
+  selectedMediaOverlayId,
+  webcamStream,
+  webcamStatus,
+  webcamError,
+  cameraDevices,
+  activeDeviceId,
+  onSelectMediaOverlay,
+  onAddWebcamOverlay,
+  onStopWebcamOverlay,
+  onSwitchCamera,
+  onUploadMediaOverlayImage,
+  onUploadMediaOverlayVideo,
+  onUpdateMediaOverlay,
+  onDeleteMediaOverlay,
   onStartRecording,
   onStopRecording,
   onPauseToggle,
@@ -78,11 +111,32 @@ export const SourceHub: React.FC<SourceHubProps> = ({
   const [includeWindowPopups, setIncludeWindowPopups] = useState(true);
   const [fps, setFps] = useState<30 | 60 | 120>(30);
   const [quality, setQuality] = useState<RecordingQuality>(isPro ? 'excellent' : 'medium');
+  const [rightStudioTab, setRightStudioTab] = useState<'cursor' | 'overlay'>('cursor');
   const [isDragging, setIsDragging] = useState(false);
   const [showCapturePicker, setShowCapturePicker] = useState(false);
   const [captureSources, setCaptureSources] = useState<DesktopCaptureSource[]>([]);
   const [isLoadingSources, setIsLoadingSources] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const hudCamVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const hasVisibleMediaOverlay = mediaOverlays.some((l) => l.visible);
+  const activeWebcamStream =
+    webcamStatus === 'active' &&
+    webcamStream &&
+    mediaOverlays.some((l) => l.kind === 'webcam' && l.visible)
+      ? webcamStream
+      : null;
+
+  useEffect(() => {
+    const el = hudCamVideoRef.current;
+    if (!el) return;
+    if (activeWebcamStream) {
+      el.srcObject = activeWebcamStream;
+      el.play().catch(() => {});
+    } else {
+      el.srcObject = null;
+    }
+  }, [activeWebcamStream, isRecording, countdown]);
 
   const kadrDesktop =
     typeof window !== 'undefined'
@@ -138,6 +192,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
       hideSystemCursor: cursor.cursorStyle !== 'system',
       includeWindowPopups,
       cursorConfig: cursor,
+      webcamStream: activeWebcamStream,
     });
   };
 
@@ -151,15 +206,15 @@ export const SourceHub: React.FC<SourceHubProps> = ({
   // Live Recording / Countdown View
   if (countdown !== null || isRecording) {
     return (
-      <div className="w-full max-w-lg mx-auto bg-[#12151E] border border-[#252B3B] rounded-xl p-8 text-center">
+      <div className="w-full max-w-lg mx-auto bg-[#F7F5F0] border border-[#DDD8CE] dark:bg-[#12151E] dark:border-[#252B3B] rounded-xl p-8 text-center shadow-sm">
         {countdown !== null ? (
           <div className="space-y-4">
-            <p className="text-sm text-[#98A2B8]">{t.countdownLabel}</p>
+            <p className="text-sm text-[#5F6570] dark:text-[#98A2B8]">{t.countdownLabel}</p>
             <div className="text-5xl font-bold font-mono-tabular text-[#4F6EF7]">{countdown}</div>
             <button
               type="button"
               onClick={onCancelRecording}
-              className="px-4 py-2 text-xs font-medium text-[#CBD5E1] bg-[#1B202C] hover:bg-[#252B3B] rounded-lg transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-medium text-[#333740] bg-[#EAE6DD] hover:bg-[#DFDAD0] dark:text-[#CBD5E1] dark:bg-[#1B202C] dark:hover:bg-[#252B3B] rounded-lg transition-colors cursor-pointer"
             >
               {t.cancelBtn}
             </button>
@@ -172,26 +227,49 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                   isPaused ? 'bg-[#D97706]' : 'bg-[#E5484D] animate-pulse'
                 }`}
               />
-              <span className="text-sm font-medium text-[#F1F3F8]">
+              <span className="text-sm font-medium text-[#1A1C20] dark:text-[#F1F3F8]">
                 {isPaused ? t.recordingPaused : t.recordingLive}
               </span>
             </div>
 
             <div className="space-y-1">
-              <div className="text-4xl font-semibold font-mono-tabular text-[#F1F3F8]">
+              <div className="text-4xl font-semibold font-mono-tabular text-[#1A1C20] dark:text-[#F1F3F8]">
                 {formatClock(elapsedSeconds)}
-                {!isPro && <span className="text-lg text-[#98A2B8]"> / 01:00</span>}
+                {!isPro && (
+                  <span className="text-lg text-[#5F6570] dark:text-[#98A2B8]"> / 01:00</span>
+                )}
               </div>
               {!isPro && (
-                <p className="text-xs text-[#FCD34D]">{t.trialRecordingLimitHint}</p>
+                <p className="text-xs text-[#B45309] dark:text-[#FCD34D]">
+                  {t.trialRecordingLimitHint}
+                </p>
               )}
             </div>
+
+            {activeWebcamStream && (
+              <div className="flex justify-center">
+                <div className="w-24 h-16 rounded-xl overflow-hidden border border-[#4F6EF7]/60 bg-[#EAE6DD] dark:bg-[#0B0D12] shadow-lg">
+                  <video
+                    ref={hudCamVideoRef}
+                    muted
+                    playsInline
+                    autoPlay
+                    className="w-full h-full object-cover"
+                    style={{
+                      transform: mediaOverlays.find((l) => l.kind === 'webcam')?.mirror
+                        ? 'scaleX(-1)'
+                        : undefined,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={onPauseToggle}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-[#F1F3F8] bg-[#1B202C] hover:bg-[#252B3B] border border-[#2C3345] rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#F1F3F8] dark:bg-[#1B202C] dark:hover:bg-[#252B3B] dark:border-[#2C3345] rounded-lg transition-colors cursor-pointer"
               >
                 {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                 <span>{isPaused ? t.resumeRecordingBtn : t.pauseRecordingBtn}</span>
@@ -209,7 +287,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
               <button
                 type="button"
                 onClick={onCancelRecording}
-                className="px-3.5 py-2.5 text-xs font-medium text-[#98A2B8] hover:text-[#F1F3F8] transition-colors cursor-pointer"
+                className="px-3.5 py-2.5 text-xs font-medium text-[#5F6570] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] transition-colors cursor-pointer"
               >
                 {t.cancelBtn}
               </button>
@@ -222,8 +300,10 @@ export const SourceHub: React.FC<SourceHubProps> = ({
 
   return (
     <div
-      className={`w-full max-w-6xl mx-auto ${
-        isModal ? 'bg-[#12151E] border border-[#252B3B] rounded-xl p-6 md:p-8 relative' : 'py-3'
+      className={`w-full max-w-[1380px] mx-auto ${
+        isModal
+          ? 'bg-[#F7F5F0] border border-[#DDD8CE] dark:bg-[#12151E] dark:border-[#252B3B] rounded-xl p-4 md:p-5 relative shadow-2xl'
+          : 'py-1'
       }`}
     >
       {isModal && onCloseModal && (
@@ -231,53 +311,53 @@ export const SourceHub: React.FC<SourceHubProps> = ({
           type="button"
           onClick={onCloseModal}
           aria-label={t.closeBtn}
-          className="absolute top-4 end-4 p-2 text-[#98A2B8] hover:text-[#F1F3F8] rounded-lg hover:bg-[#1B202C] transition-colors cursor-pointer"
+          className="absolute top-3.5 end-3.5 p-1.5 text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] rounded-lg dark:hover:bg-[#1B202C] transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       )}
 
       {isModal ? (
-        <div className="flex items-center gap-2.5 mb-5">
+        <div className="flex items-center gap-2.5 mb-3.5">
           <img
             src="/zoomix-emblem.png"
             alt={t.brandName}
-            className="h-6 w-auto object-contain select-none"
+            className="h-5 w-auto object-contain select-none"
           />
-          <h2 className="text-lg font-bold text-[#F1F3F8]">{t.navSource}</h2>
+          <h2 className="text-base font-bold text-[#1A1C20] dark:text-[#F1F3F8]">{t.navSource}</h2>
         </div>
       ) : (
-        <div className="max-w-2xl mx-auto text-center mb-6 space-y-3">
+        <div className="max-w-4xl mx-auto text-center mb-3.5 flex flex-col sm:flex-row items-center justify-center gap-2.5 sm:gap-3.5">
           <img
             src="/assets/aistudio/Zoomix_Studio_Logo_cb1fd7b0.png"
             alt={t.brandName}
-            className="h-24 md:h-28 w-auto mx-auto object-contain select-none drop-shadow-[0_6px_22px_rgba(0,146,254,0.22)]"
+            className="h-12 md:h-14 w-auto object-contain select-none shrink-0"
           />
-          <h1 className="text-2xl md:text-3xl font-bold text-[#F1F3F8] tracking-tight text-balance">
+          <h1 className="text-lg md:text-2xl font-bold text-[#1A1C20] dark:text-[#F1F3F8] tracking-tight text-balance">
             {t.heroTitle}
           </h1>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Column 1: Screen Capture Setup + Upload / Sample */}
-        <div className="lg:col-span-5 flex flex-col gap-5">
-          <div className="bg-[#12151E] border border-[#222733] rounded-xl p-6 flex flex-col justify-between gap-5">
-            <div className="space-y-4">
-              <div className="flex items-center gap-2.5 text-[#F1F3F8]">
-                <Monitor className="w-5 h-5 text-[#4F6EF7]" />
-                <h2 className="text-base font-semibold">{t.recorderTitle}</h2>
+        <div className="lg:col-span-5 flex flex-col gap-3.5">
+          <div className="bg-[#F7F5F0] border border-[#DDD8CE] dark:bg-[#12151E] dark:border-[#222733] rounded-xl p-4 flex flex-col justify-between gap-3 shadow-xs">
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2 text-[#1A1C20] dark:text-[#F1F3F8]">
+                <Monitor className="w-4 h-4 text-[#4F6EF7]" />
+                <h2 className="text-sm font-semibold">{t.recorderTitle}</h2>
               </div>
 
               {!isRecorderSupported && (
-                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-[#D97706]/10 border border-[#D97706]/30 text-xs text-[#FCD34D] leading-relaxed">
+                <div className="flex items-start gap-2 p-2.5 rounded-lg bg-[#D97706]/10 border border-[#D97706]/30 text-[11px] text-[#92400E] dark:text-[#FCD34D] leading-snug">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{t.browserNoScreenCapture}</span>
                 </div>
               )}
 
               {isRecorderSupported && isPolicyBlocked && (
-                <div className="space-y-2.5 p-3 rounded-lg bg-[#D97706]/10 border border-[#D97706]/30 text-xs text-[#FCD34D] leading-relaxed">
+                <div className="space-y-2 p-2.5 rounded-lg bg-[#D97706]/10 border border-[#D97706]/30 text-[11px] text-[#92400E] dark:text-[#FCD34D] leading-snug">
                   <div className="flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{t.iframeBlockedNotice}</span>
@@ -286,7 +366,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                     href={typeof window !== 'undefined' ? window.location.href : '#'}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#D97706]/20 hover:bg-[#D97706]/30 text-[#FDE68A] font-medium transition-colors"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#D97706]/20 hover:bg-[#D97706]/30 text-[#78350F] dark:text-[#FDE68A] font-medium transition-colors"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>{t.openInNewTabBtn}</span>
@@ -294,50 +374,92 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                 </div>
               )}
 
-              <label className="flex items-center gap-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeSystemAudio}
-                  onChange={(e) => setIncludeSystemAudio(e.target.checked)}
-                  className="h-4 w-4 rounded border-[#363E52] bg-[#0B0D12] text-[#4F6EF7] focus:ring-[#4F6EF7]"
-                />
-                <span className="text-sm font-medium text-[#E2E8F0]">{t.systemAudioLabel}</span>
-              </label>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeSystemAudio}
+                    onChange={(e) => setIncludeSystemAudio(e.target.checked)}
+                    className="h-4 w-4 rounded border-[#C6C0B4] bg-[#F7F5F0] dark:border-[#363E52] dark:bg-[#0B0D12] text-[#4F6EF7] focus:ring-[#4F6EF7]"
+                  />
+                  <span className="text-[13px] font-medium text-[#2A2E37] dark:text-[#E2E8F0]">
+                    {t.systemAudioLabel}
+                  </span>
+                </label>
 
-              <label className="flex items-center gap-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeMicAudio}
-                  onChange={(e) => setIncludeMicAudio(e.target.checked)}
-                  className="h-4 w-4 rounded border-[#363E52] bg-[#0B0D12] text-[#4F6EF7] focus:ring-[#4F6EF7]"
-                />
-                <span className="text-sm font-medium text-[#E2E8F0]">{t.micAudioLabel}</span>
-              </label>
+                <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeMicAudio}
+                    onChange={(e) => setIncludeMicAudio(e.target.checked)}
+                    className="h-4 w-4 rounded border-[#C6C0B4] bg-[#F7F5F0] dark:border-[#363E52] dark:bg-[#0B0D12] text-[#4F6EF7] focus:ring-[#4F6EF7]"
+                  />
+                  <span className="text-[13px] font-medium text-[#2A2E37] dark:text-[#E2E8F0]">
+                    {t.micAudioLabel}
+                  </span>
+                </label>
+              </div>
 
-              <label className="flex items-start gap-3 cursor-pointer select-none pt-3 border-t border-[#1E2330]">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none pt-2 border-t border-[#E5E0D6] dark:border-[#1E2330]">
                 <input
                   type="checkbox"
                   checked={includeWindowPopups}
                   onChange={(e) => setIncludeWindowPopups(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-[#363E52] bg-[#0B0D12] text-[#4F6EF7] focus:ring-[#4F6EF7]"
+                  className="mt-0.5 h-4 w-4 rounded border-[#C6C0B4] bg-[#F7F5F0] dark:border-[#363E52] dark:bg-[#0B0D12] text-[#4F6EF7] focus:ring-[#4F6EF7]"
                 />
                 <div>
-                  <div className="text-sm font-medium text-[#E2E8F0]">
+                  <div className="text-[13px] font-medium text-[#2A2E37] dark:text-[#E2E8F0] leading-snug">
                     {t.includeWindowPopupsLabel}
                   </div>
-                  <div className="text-[11px] text-[#7E889F] mt-0.5">
+                  <div className="text-[10.5px] text-[#646973] dark:text-[#7E889F] mt-0.5 leading-snug">
                     {t.includeWindowPopupsHint}
                   </div>
                 </div>
               </label>
 
+              {/* Quick Webcam / Media Overlay Shortcut */}
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E5E0D6] dark:border-[#1E2330]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRightStudioTab('overlay');
+                    if (!hasVisibleMediaOverlay) {
+                      onAddWebcamOverlay();
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[#2A2E37] hover:text-[#1A1C20] dark:text-[#E2E8F0] dark:hover:text-white cursor-pointer"
+                >
+                  <Camera
+                    className={`w-4 h-4 ${
+                      hasVisibleMediaOverlay
+                        ? 'text-[#15803D] dark:text-[#4ADE80]'
+                        : 'text-[#4F6EF7]'
+                    }`}
+                  />
+                  <span>{t.mediaOverlayEnableLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightStudioTab('overlay')}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                    hasVisibleMediaOverlay
+                      ? 'bg-[#16A34A]/12 border-[#16A34A]/35 text-[#15803D] dark:bg-[#16A34A]/15 dark:border-[#16A34A]/40 dark:text-[#4ADE80]'
+                      : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] hover:text-[#1A1C20] dark:bg-[#181D29] dark:border-[#293145] dark:text-[#CBD5E1] dark:hover:text-white'
+                  }`}
+                >
+                  {hasVisibleMediaOverlay
+                    ? `${mediaOverlays.filter((l) => l.visible).length}`
+                    : t.mediaOverlayAddWebcam}
+                </button>
+              </div>
+
               {/* Recording Quality */}
-              <div className="space-y-1.5 pt-3 border-t border-[#1E2330]">
+              <div className="space-y-1 pt-2 border-t border-[#E5E0D6] dark:border-[#1E2330]">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-medium text-[#98A2B8]">
+                  <span className="text-xs font-medium text-[#4A4F5A] dark:text-[#98A2B8]">
                     {t.recordingQualityLabel}
                   </span>
-                  <div className="flex items-center gap-1 p-1 bg-[#0B0D12] rounded-lg border border-[#222733]">
+                  <div className="flex items-center gap-1 p-0.5 bg-[#EAE6DD] rounded-lg border border-[#D8D3C8] dark:bg-[#0B0D12] dark:border-[#222733]">
                     {(
                       [
                         { id: 'medium', label: t.qualityMediumLabel },
@@ -357,20 +479,22 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                               setQuality(item.id);
                             }
                           }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                             !isLocked && quality === item.id
                               ? item.id === 'excellent'
                                 ? 'bg-[#4F6EF7] text-white font-semibold'
-                                : 'bg-[#222838] text-[#F1F3F8] font-medium'
+                                : 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#222838] dark:text-[#F1F3F8] font-medium'
                               : isLocked
-                              ? 'text-[#98A2B8] hover:text-[#FDE68A] hover:bg-[#161B26]'
-                              : 'text-[#7E889F] hover:text-[#E2E8F0]'
+                              ? 'text-[#5F6570] hover:text-[#92400E] hover:bg-[#DFDAD0] dark:text-[#98A2B8] dark:hover:text-[#FDE68A] dark:hover:bg-[#161B26]'
+                              : 'text-[#646973] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#E2E8F0]'
                           }`}
                         >
-                          {isLocked && <Lock className="w-3 h-3 text-[#FBBF24]" />}
+                          {isLocked && (
+                            <Lock className="w-3 h-3 text-[#B45309] dark:text-[#FBBF24]" />
+                          )}
                           <span>{item.label}</span>
                           {isLocked && (
-                            <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30">
+                            <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-[#F59E0B]/15 text-[#92400E] border border-[#D97706]/30 dark:text-[#FBBF24] dark:border-[#F59E0B]/30">
                               {t.proBadge}
                             </span>
                           )}
@@ -379,7 +503,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                     })}
                   </div>
                 </div>
-                <p className="text-[11px] text-[#7E889F]">
+                <p className="text-[10.5px] text-[#646973] dark:text-[#7E889F] leading-snug">
                   {quality === 'medium'
                     ? t.qualityMediumHint
                     : quality === 'good'
@@ -388,9 +512,11 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-[#1E2330]">
-                <span className="text-xs font-medium text-[#98A2B8]">{t.fpsLabel}</span>
-                <div className="flex items-center gap-1 p-1 bg-[#0B0D12] rounded-lg border border-[#222733]">
+              <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-[#E5E0D6] dark:border-[#1E2330]">
+                <span className="text-xs font-medium text-[#4A4F5A] dark:text-[#98A2B8]">
+                  {t.fpsLabel}
+                </span>
+                <div className="flex items-center gap-1 p-0.5 bg-[#EAE6DD] rounded-lg border border-[#D8D3C8] dark:bg-[#0B0D12] dark:border-[#222733]">
                   {([30, 60, 120] as const).map((val) => {
                     const isLocked = !isPro && val !== 30;
                     return (
@@ -404,18 +530,20 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                             setFps(val);
                           }
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                           !isLocked && fps === val
-                            ? 'bg-[#222838] text-[#F1F3F8] font-medium'
+                            ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#222838] dark:text-[#F1F3F8] font-medium'
                             : isLocked
-                            ? 'text-[#98A2B8] hover:text-[#FDE68A] hover:bg-[#161B26]'
-                            : 'text-[#7E889F] hover:text-[#E2E8F0]'
+                            ? 'text-[#5F6570] hover:text-[#92400E] hover:bg-[#DFDAD0] dark:text-[#98A2B8] dark:hover:text-[#FDE68A] dark:hover:bg-[#161B26]'
+                            : 'text-[#646973] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#E2E8F0]'
                         }`}
                       >
-                        {isLocked && <Lock className="w-3 h-3 text-[#FBBF24]" />}
+                        {isLocked && (
+                          <Lock className="w-3 h-3 text-[#B45309] dark:text-[#FBBF24]" />
+                        )}
                         <span>{val} fps</span>
                         {isLocked && (
-                          <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-[#F59E0B]/15 text-[#FBBF24] border border-[#F59E0B]/30">
+                          <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-[#F59E0B]/15 text-[#92400E] border border-[#D97706]/30 dark:text-[#FBBF24] dark:border-[#F59E0B]/30">
                             {t.proBadge}
                           </span>
                         )}
@@ -426,9 +554,9 @@ export const SourceHub: React.FC<SourceHubProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {!isPro && (
-                <p className="text-[11px] text-[#98A2B8] text-center">
+                <p className="text-[10.5px] text-[#5F6570] dark:text-[#98A2B8] text-center">
                   {t.trialRecordingLimitHint}
                 </p>
               )}
@@ -436,7 +564,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                 type="button"
                 disabled={!isRecorderSupported}
                 onClick={handleTriggerStartRecording}
-                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] disabled:bg-[#222733] disabled:text-[#6B748A] disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
+                className="w-full py-2 px-4 text-sm font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] disabled:bg-[#DFDAD0] disabled:text-[#8B909B] dark:disabled:bg-[#222733] dark:disabled:text-[#6B748A] disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
               >
                 {t.startRecordingBtn}
               </button>
@@ -451,14 +579,16 @@ export const SourceHub: React.FC<SourceHubProps> = ({
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
-            className={`flex-1 bg-[#12151E] border rounded-xl p-6 flex flex-col justify-between gap-5 transition-colors ${
-              isDragging ? 'border-[#4F6EF7] bg-[#4F6EF7]/5' : 'border-[#222733]'
+            className={`flex-1 bg-[#F7F5F0] dark:bg-[#12151E] border rounded-xl p-4 flex flex-col justify-between gap-2.5 transition-colors shadow-xs ${
+              isDragging
+                ? 'border-[#4F6EF7] bg-[#4F6EF7]/5'
+                : 'border-[#DDD8CE] dark:border-[#222733]'
             }`}
           >
-            <div className="space-y-4">
-              <div className="flex items-center gap-2.5 text-[#F1F3F8]">
-                <Upload className="w-5 h-5 text-[#98A2B8]" />
-                <h2 className="text-base font-semibold">{t.uploadCardTitle}</h2>
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2 text-[#1A1C20] dark:text-[#F1F3F8]">
+                <Upload className="w-4 h-4 text-[#5F6570] dark:text-[#98A2B8]" />
+                <h2 className="text-sm font-semibold">{t.uploadCardTitle}</h2>
               </div>
 
               <div
@@ -468,11 +598,15 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
                 }}
-                className="border border-dashed border-[#2F3648] hover:border-[#4F6EF7] rounded-lg p-5 text-center cursor-pointer transition-colors bg-[#0D1017]"
+                className="border border-dashed border-[#C9C3B6] hover:border-[#4F6EF7] dark:border-[#2F3648] rounded-lg px-4 py-3 text-center cursor-pointer transition-colors bg-[#EFECE6] dark:bg-[#0D1017]"
               >
-                <Upload className="w-5 h-5 text-[#7E889F] mx-auto mb-2" />
-                <p className="text-sm font-medium text-[#E2E8F0] mb-1">{t.uploadDropLabel}</p>
-                <p className="text-xs text-[#7E889F] font-mono-tabular">{t.dropHint}</p>
+                <Upload className="w-4 h-4 text-[#646973] dark:text-[#7E889F] mx-auto mb-1" />
+                <p className="text-[13px] font-medium text-[#1A1C20] dark:text-[#E2E8F0] leading-snug">
+                  {t.uploadDropLabel}
+                </p>
+                <p className="text-[11px] text-[#646973] dark:text-[#7E889F] font-mono-tabular mt-0.5">
+                  {t.dropHint}
+                </p>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -486,11 +620,11 @@ export const SourceHub: React.FC<SourceHubProps> = ({
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[#1E2330]">
+            <div className="pt-2 border-t border-[#E5E0D6] dark:border-[#1E2330]">
               <button
                 type="button"
                 onClick={onLoadSample}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-medium text-[#E2E8F0] bg-[#1B202C] hover:bg-[#252B3B] border border-[#2C3345] rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#E2E8F0] dark:bg-[#1B202C] dark:hover:bg-[#252B3B] dark:border-[#2C3345] rounded-lg transition-colors cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>{t.loadSampleBtn}</span>
@@ -499,26 +633,86 @@ export const SourceHub: React.FC<SourceHubProps> = ({
           </div>
         </div>
 
-        {/* Column 2: Pre-Recording Cursor & Click Effects Studio */}
-        <div className="lg:col-span-7 bg-[#12151E] border border-[#222733] rounded-xl p-6 flex flex-col gap-4">
-          <div className="flex items-center gap-2.5 text-[#F1F3F8]">
-            <MousePointer className="w-5 h-5 text-[#4F6EF7]" />
-            <h2 className="text-base font-semibold">{t.cursorPanelTitle}</h2>
+        {/* Column 2: Pre-Recording Cursor Studio & Webcam/Media Overlay Studio */}
+        <div className="lg:col-span-7 bg-[#F7F5F0] border border-[#DDD8CE] dark:bg-[#12151E] dark:border-[#222733] rounded-xl p-4 flex flex-col gap-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[#1A1C20] dark:text-[#F1F3F8]">
+              {rightStudioTab === 'cursor' ? (
+                <MousePointer className="w-4 h-4 text-[#4F6EF7]" />
+              ) : (
+                <Camera className="w-4 h-4 text-[#4F6EF7]" />
+              )}
+              <h2 className="text-sm font-semibold">
+                {rightStudioTab === 'cursor' ? t.cursorPanelTitle : t.mediaOverlayTitle}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-1 p-0.5 bg-[#EAE6DD] border border-[#D8D3C8] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+              <button
+                type="button"
+                onClick={() => setRightStudioTab('cursor')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  rightStudioTab === 'cursor'
+                    ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1B202C] dark:text-[#F1F3F8]'
+                    : 'text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#CBD5E1]'
+                }`}
+              >
+                <MousePointer className="w-3.5 h-3.5" />
+                <span>{t.cursorTabLabel}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightStudioTab('overlay')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  rightStudioTab === 'overlay'
+                    ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1B202C] dark:text-[#F1F3F8]'
+                    : 'text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#CBD5E1]'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>{t.overlayTabLabel}</span>
+                {hasVisibleMediaOverlay && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] dark:bg-[#4ADE80]" />
+                )}
+              </button>
+            </div>
           </div>
 
-          <CursorStudioPanel
-            t={t}
-            cursor={cursor}
-            onUpdateCursor={onUpdateCursor}
-            showInteractivePreview
-            isDesktopApp={Boolean(
-              kadrDesktop?.isElectron || kadrDesktop?.isTauri || kadrDesktop?.isDesktop
-            )}
-          />
+          {rightStudioTab === 'cursor' ? (
+            <CursorStudioPanel
+              t={t}
+              cursor={cursor}
+              onUpdateCursor={onUpdateCursor}
+              showInteractivePreview
+              isDesktopApp={Boolean(
+                kadrDesktop?.isElectron || kadrDesktop?.isTauri || kadrDesktop?.isDesktop
+              )}
+            />
+          ) : (
+            <MediaOverlaySetupCard
+              t={t}
+              layers={mediaOverlays}
+              selectedLayerId={selectedMediaOverlayId}
+              webcamStream={webcamStream}
+              webcamStatus={webcamStatus}
+              webcamError={webcamError}
+              cameraDevices={cameraDevices}
+              activeDeviceId={activeDeviceId}
+              onSelectLayer={onSelectMediaOverlay}
+              onAddWebcam={onAddWebcamOverlay}
+              onStopWebcam={onStopWebcamOverlay}
+              onSwitchCamera={onSwitchCamera}
+              onUploadImage={onUploadMediaOverlayImage}
+              onUploadVideo={onUploadMediaOverlayVideo}
+              onUpdateLayer={onUpdateMediaOverlay}
+              onDeleteLayer={onDeleteMediaOverlay}
+              compact
+            />
+          )}
         </div>
       </div>
 
-      <div className="mt-5 flex justify-center">
+      <div className="mt-3.5 flex justify-center">
         <PWAInstallButton lang={lang} />
       </div>
 
@@ -550,6 +744,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
               includeWindowPopups,
               cursorConfig: cursor,
               desktopTarget: src,
+              webcamStream: activeWebcamStream,
             });
           }}
           onClose={() => setShowCapturePicker(false)}

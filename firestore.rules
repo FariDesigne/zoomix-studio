@@ -1,0 +1,127 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLicenseId(id) {
+      return id is string
+        && id.size() >= 10
+        && id.size() <= 32
+        && id.matches('^ZMX-[A-Z0-9]{4}-[0-9A-F]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'mohmelal82@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidLicense(data, licenseKey) {
+      return data.keys().hasAll(['key', 'status', 'hardwareId', 'deviceLabel', 'activatedAt', 'createdAt'])
+        && data.keys().hasOnly(['key', 'status', 'hardwareId', 'deviceLabel', 'activatedAt', 'createdAt'])
+        && data.key is string
+        && data.key.size() >= 10
+        && data.key.size() <= 32
+        && data.key == licenseKey
+        && data.status is string
+        && data.status.size() <= 16
+        && data.status in ['unused', 'active', 'revoked']
+        && (
+          data.hardwareId == null
+          || (
+            data.hardwareId is string
+            && data.hardwareId.size() >= 12
+            && data.hardwareId.size() <= 80
+            && data.hardwareId.matches('^(HW|WEB)-[A-Z0-9_\\-]+$')
+          )
+        )
+        && (
+          data.deviceLabel == null
+          || (
+            data.deviceLabel is string
+            && data.deviceLabel.size() >= 1
+            && data.deviceLabel.size() <= 32
+          )
+        )
+        && (data.activatedAt == null || data.activatedAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isFirstDeviceActivationAction() {
+      return existing().status == 'unused'
+        && existing().hardwareId == null
+        && incoming().status == 'active'
+        && incoming().hardwareId is string
+        && incoming().key == existing().key
+        && incoming().createdAt == existing().createdAt
+        && incoming().activatedAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'createdAt'])
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    match /licenses/{licenseKey} {
+      // Exact-key lookup only; bulk collection listing is strictly admin-only.
+      allow get: if isValidLicenseId(licenseKey);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidLicenseId(licenseKey)
+        && isValidLicense(incoming(), licenseKey)
+        && incoming().createdAt == request.time
+        && incoming().status == 'unused'
+        && incoming().hardwareId == null
+        && incoming().activatedAt == null;
+
+      // Atomic one-time binding: unused -> active + first hardwareId only.
+      // Any subsequent device attempting to modify hardwareId is blocked by existing().status == 'unused'.
+      allow update: if isValidLicenseId(licenseKey)
+        && isValidLicense(incoming(), licenseKey)
+        && (
+          (isAdmin() && incoming().key == existing().key && incoming().createdAt == existing().createdAt)
+          || (
+            isFirstDeviceActivationAction()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hardwareId', 'deviceLabel', 'activatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidLicenseId(licenseKey);
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(userId) && isValidAdminUser(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(userId) && isValidAdminUser(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+  }
+}

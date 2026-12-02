@@ -314,6 +314,25 @@ mod platform_cursor {
         (dx * dx + dy * dy).sqrt()
     }
 
+    fn push_cubic(
+        poly: &mut Vec<(f32, f32)>,
+        p0: (f32, f32),
+        p1: (f32, f32),
+        p2: (f32, f32),
+        p3: (f32, f32),
+        steps: usize,
+    ) {
+        for i in 1..=steps {
+            let t = (i as f32) / (steps as f32);
+            let u = 1.0 - t;
+            let uu = u * u;
+            let tt = t * t;
+            let x = uu * u * p0.0 + 3.0 * uu * t * p1.0 + 3.0 * u * tt * p2.0 + tt * t * p3.0;
+            let y = uu * u * p0.1 + 3.0 * uu * t * p1.1 + 3.0 * u * tt * p2.1 + tt * t * p3.1;
+            poly.push((x, y));
+        }
+    }
+
     fn dist_to_poly_edge(px: f32, py: f32, poly: &[(f32, f32)]) -> f32 {
         let mut best = f32::MAX;
         let n = poly.len();
@@ -376,7 +395,7 @@ mod platform_cursor {
 
         let (hx, hy) = match effective_kind {
             CursorKind::Arrow | CursorKind::Modern => (3u32, 3u32),
-            CursorKind::Hand => ((dim as f32 * 0.36).round() as u32, 3u32),
+            CursorKind::Hand => ((dim as f32 * 0.36).round() as u32, 4u32),
             CursorKind::Dot | CursorKind::IBeam => ((dim / 2) as u32, (dim / 2) as u32),
         };
 
@@ -449,26 +468,45 @@ mod platform_cursor {
                 }
             }
             CursorKind::Hand => {
-                let s = 0.98 * unit;
-                let poly: Vec<(f32, f32)> = vec![
-                    (ox, oy),
-                    (ox - 1.8 * s, oy + 2.0 * s),
-                    (ox - 1.8 * s, oy + 10.0 * s),
-                    (ox - 4.8 * s, oy + 8.5 * s),
-                    (ox - 6.2 * s, oy + 10.2 * s),
-                    (ox - 1.5 * s, oy + 16.5 * s),
-                    (ox + 7.2 * s, oy + 16.5 * s),
-                    (ox + 8.5 * s, oy + 9.2 * s),
-                    (ox + 5.8 * s, oy + 7.6 * s),
-                    (ox + 1.9 * s, oy + 7.2 * s),
-                    (ox + 1.9 * s, oy + 1.8 * s),
+                let s = 0.92 * unit;
+                let pt = |u: f32, v: f32| -> (f32, f32) { (ox + u * s, oy + v * s) };
+                let mut poly: Vec<(f32, f32)> = Vec::with_capacity(140);
+                poly.push(pt(-1.35, 1.45));
+                push_cubic(&mut poly, pt(-1.35, 1.45), pt(-1.35, 0.35), pt(-0.75, 0.0), pt(0.0, 0.0), 8);
+                push_cubic(&mut poly, pt(0.0, 0.0), pt(0.75, 0.0), pt(1.35, 0.35), pt(1.35, 1.45), 8);
+                poly.push(pt(1.35, 7.15));
+                push_cubic(&mut poly, pt(1.35, 7.15), pt(1.35, 5.95), pt(2.05, 5.45), pt(2.65, 5.45), 6);
+                push_cubic(&mut poly, pt(2.65, 5.45), pt(3.30, 5.45), pt(3.85, 5.95), pt(3.85, 7.25), 6);
+                poly.push(pt(3.85, 7.80));
+                push_cubic(&mut poly, pt(3.85, 7.80), pt(3.85, 6.60), pt(4.50, 6.15), pt(5.10, 6.15), 6);
+                push_cubic(&mut poly, pt(5.10, 6.15), pt(5.75, 6.15), pt(6.30, 6.65), pt(6.30, 7.90), 6);
+                poly.push(pt(6.30, 8.55));
+                push_cubic(&mut poly, pt(6.30, 8.55), pt(6.30, 7.45), pt(6.90, 7.05), pt(7.50, 7.05), 6);
+                push_cubic(&mut poly, pt(7.50, 7.05), pt(8.15, 7.05), pt(8.65, 7.55), pt(8.65, 8.75), 6);
+                poly.push(pt(8.65, 12.60));
+                push_cubic(&mut poly, pt(8.65, 12.60), pt(8.65, 14.70), pt(7.45, 16.40), pt(6.55, 17.50), 8);
+                poly.push(pt(6.55, 18.60));
+                push_cubic(&mut poly, pt(6.55, 18.60), pt(6.55, 19.15), pt(6.15, 19.45), pt(5.55, 19.45), 6);
+                poly.push(pt(-0.95, 19.45));
+                push_cubic(&mut poly, pt(-0.95, 19.45), pt(-1.55, 19.45), pt(-1.90, 19.10), pt(-1.90, 18.55), 6);
+                poly.push(pt(-1.90, 17.10));
+                push_cubic(&mut poly, pt(-1.90, 17.10), pt(-2.45, 15.85), pt(-4.05, 13.75), pt(-5.55, 11.45), 8);
+                push_cubic(&mut poly, pt(-5.55, 11.45), pt(-6.20, 10.45), pt(-6.15, 9.20), pt(-5.35, 8.55), 8);
+                push_cubic(&mut poly, pt(-5.35, 8.55), pt(-4.55, 7.90), pt(-3.35, 8.20), pt(-2.30, 9.45), 8);
+                poly.push(pt(-1.35, 10.65));
+
+                let creases = [
+                    (pt(1.35, 7.15), pt(1.35, 10.35)),
+                    (pt(3.85, 7.80), pt(3.85, 10.55)),
+                    (pt(6.30, 8.55), pt(6.30, 10.85)),
                 ];
                 let hand_fill = if preset.fill[3] == 0 {
                     rgba(15, 23, 42, 235)
                 } else {
                     preset.fill
                 };
-                let stroke_half = (0.85 * s).max(1.0);
+                let stroke_half = (0.70 * s).clamp(0.85, 1.9);
+                let crease_half = (0.48 * s).clamp(0.55, 1.25);
                 for y in 0..dim {
                     for x in 0..dim {
                         let px = x as f32 + 0.5;
@@ -488,6 +526,17 @@ mod platform_cursor {
                         let edge_d = dist_to_poly_edge(px, py, &poly);
                         if inside {
                             blend_over(&mut pixels[idx..idx + 4], hand_fill, 1.0);
+                            let mut crease_d = f32::MAX;
+                            for &(ca, cb) in &creases {
+                                let d = dist_to_segment(px, py, ca.0, ca.1, cb.0, cb.1);
+                                if d < crease_d {
+                                    crease_d = d;
+                                }
+                            }
+                            if crease_d <= crease_half + 0.65 {
+                                let cov = (crease_half + 0.65 - crease_d).clamp(0.0, 1.0) * 0.72;
+                                blend_over(&mut pixels[idx..idx + 4], preset.stroke, cov);
+                            }
                         }
                         if edge_d <= stroke_half + 0.75 {
                             let cov = (stroke_half + 0.75 - edge_d).clamp(0.0, 1.0);
@@ -1091,6 +1140,297 @@ fn get_cursor_normalized(app: AppHandle) -> CursorNormalizedPoint {
     }
 }
 
+fn lang_pref_file_path() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| std::path::PathBuf::from(d).join("com.zoomixstudio.app").join("zoomix-lang.txt"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|h| {
+            std::path::PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join("com.zoomixstudio.app")
+                .join("zoomix-lang.txt")
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var_os("HOME").map(|h| {
+            std::path::PathBuf::from(h)
+                .join(".config")
+                .join("com.zoomixstudio.app")
+                .join("zoomix-lang.txt")
+        })
+    }
+}
+
+#[cfg(windows)]
+fn read_persisted_lang() -> String {
+    if let Some(path) = lang_pref_file_path() {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let clean = raw.trim().to_ascii_lowercase();
+            if clean == "en" {
+                return "en".to_string();
+            }
+        }
+    }
+    "ar".to_string()
+}
+
+#[cfg(windows)]
+fn configure_webview2_locale() {
+    let lang = read_persisted_lang();
+    let flag = if lang == "en" { "--lang=en-US" } else { "--lang=ar" };
+    let current = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    if !current.contains("--lang=") {
+        let next = if current.trim().is_empty() {
+            flag.to_string()
+        } else {
+            format!("{} {}", current.trim(), flag)
+        };
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", next);
+    }
+}
+
+#[tauri::command]
+fn set_app_language(lang: String) -> bool {
+    let norm = if lang.trim().eq_ignore_ascii_case("en") {
+        "en"
+    } else {
+        "ar"
+    };
+    if let Some(path) = lang_pref_file_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, norm);
+    }
+    true
+}
+
+fn sha256_hex(input: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    let mut padded = input.to_vec();
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = String::with_capacity(64);
+    for word in h {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{:08X}", word);
+    }
+    out
+}
+
+fn app_data_file_path(filename: &str) -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| std::path::PathBuf::from(d).join("com.zoomixstudio.app").join(filename))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|h| {
+            std::path::PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join("com.zoomixstudio.app")
+                .join(filename)
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var_os("HOME").map(|h| {
+            std::path::PathBuf::from(h)
+                .join(".config")
+                .join("com.zoomixstudio.app")
+                .join(filename)
+        })
+    }
+}
+
+#[cfg(windows)]
+fn read_machine_raw_id() -> Option<String> {
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
+
+    const RRF_SUBKEY_WOW6464KEY_FLAG: u32 = 0x0001_0000;
+    let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Cryptography\0".encode_utf16().collect();
+    let value_name: Vec<u16> = "MachineGuid\0".encode_utf16().collect();
+
+    unsafe {
+        let mut data_size: u32 = 0;
+        let flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY_FLAG;
+        let status = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            subkey.as_ptr(),
+            value_name.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut data_size,
+        );
+        if (status == ERROR_SUCCESS || status == ERROR_MORE_DATA) && data_size >= 2 {
+            let mut buffer: Vec<u16> = vec![0; (data_size as usize + 1) / 2];
+            let mut actual_size = data_size;
+            let status2 = RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                subkey.as_ptr(),
+                value_name.as_ptr(),
+                flags,
+                std::ptr::null_mut(),
+                buffer.as_mut_ptr() as *mut _,
+                &mut actual_size,
+            );
+            if status2 == ERROR_SUCCESS {
+                let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+                let guid = String::from_utf16_lossy(&buffer[..len]).trim().to_string();
+                if !guid.is_empty() {
+                    return Some(format!("win:{}", guid));
+                }
+            }
+        }
+    }
+
+    if let Ok(name) = std::env::var("COMPUTERNAME") {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            return Some(format!("win-host:{}", trimmed));
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn read_machine_raw_id() -> Option<String> {
+    if let Ok(output) = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+        .output()
+    {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for line in stdout.lines() {
+                if line.contains("IOPlatformUUID") {
+                    if let Some(after_eq) = line.split('=').nth(1) {
+                        let uuid = after_eq.trim().trim_matches('"').trim();
+                        if !uuid.is_empty() {
+                            return Some(format!("mac:{}", uuid));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn read_machine_raw_id() -> Option<String> {
+    for path in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return Some(format!("linux:{}", trimmed));
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn get_hardware_id() -> String {
+    let raw = read_machine_raw_id().unwrap_or_else(|| {
+        if let Some(path) = app_data_file_path("zoomix-device-seed.txt") {
+            if let Ok(existing) = std::fs::read_to_string(&path) {
+                let clean = existing.trim().to_string();
+                if !clean.is_empty() {
+                    return clean;
+                }
+            }
+            let now_ns = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let generated = format!("fallback:{}:{}", std::process::id(), now_ns);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&path, &generated);
+            return generated;
+        }
+        "fallback:unknown-device".to_string()
+    });
+
+    let salted = format!("ZoomixStudio-HW-v1::{}", raw);
+    let digest = sha256_hex(salted.as_bytes());
+    format!("HW-{}", &digest[..32])
+}
+
 #[tauri::command]
 fn get_desktop_platform() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -1104,6 +1444,9 @@ fn get_desktop_platform() -> &'static str {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    configure_webview2_locale();
+
     // Always restore default OS cursors on startup so any prior crash cannot leave an altered cursor
     platform_cursor::force_restore_os_cursor();
     let _safety_guard = CursorSafetyGuard;
@@ -1122,6 +1465,8 @@ pub fn run() {
             update_overlay_config,
             get_cursor_normalized,
             get_desktop_platform,
+            get_hardware_id,
+            set_app_language,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" {

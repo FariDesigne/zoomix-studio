@@ -44,13 +44,13 @@ if not exist "node_modules\vite" (
   )
 )
 
-echo [2/2] Starting Kadr Studio on http://127.0.0.1:3000 ...
-start "Kadr Studio Server" /min cmd /c "npx vite --port=3000 --host=127.0.0.1 || pause"
+echo [2/2] Starting Zoomix Studio on http://127.0.0.1:3000 ...
+start "Zoomix Studio Server" /min cmd /c "npx vite --port=3000 --host=127.0.0.1 || pause"
 
 powershell -NoProfile -Command "for ($i=0; $i -lt 60; $i++) { try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:3000' -UseBasicParsing -TimeoutSec 1; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; Start-Sleep -Milliseconds 500 }; exit 1"
 
 if errorlevel 1 (
-  echo [ERROR] Server did not respond on port 3000. Check the minimized "Kadr Studio Server" window.
+  echo [ERROR] Server did not respond on port 3000. Check the minimized "Zoomix Studio Server" window.
   pause
   exit /b 1
 )

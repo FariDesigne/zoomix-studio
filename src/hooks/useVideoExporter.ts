@@ -1,18 +1,26 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  AudioConfig,
   BackgroundConfig,
+  CalloutLayer,
   CursorConfig,
   ExportCodecOption,
   FrameConfig,
+  MediaOverlayLayer,
   OverlayEffectSegment,
   VideoClipSegment,
   VideoSource,
   WhooshSoundType,
   ZoomSegment,
 } from '../types/studio';
+import { isMediaOverlayActiveAtTime } from './useMediaOverlays';
 import { renderStudioFrame } from '../utils/canvasRenderer';
 import { playClickSoundEffect } from '../utils/clickSound';
-import { getOutputDimensions } from '../utils/presets';
+import {
+  DEFAULT_AUDIO_CONFIG,
+  getAudioFadeMultiplier,
+  getOutputDimensions,
+} from '../utils/presets';
 import { renderSampleFrameToCanvas, SAMPLE_HEIGHT, SAMPLE_WIDTH } from '../utils/sampleGenerator';
 import {
   buildEditedClipSpans,
@@ -20,7 +28,11 @@ import {
   editedTimeToSourceTime,
   getEditedDuration,
 } from '../utils/timelineClips';
-import { playWhooshSoundEffect } from '../utils/whooshSound';
+import {
+  playWhooshSoundEffect,
+  preloadCinematicWhoosh,
+  preloadCustomWhoosh,
+} from '../utils/whooshSound';
 
 export interface ExportConfig {
   resolution: '720p' | '1080p' | 'source';
@@ -146,6 +158,10 @@ export function useVideoExporter() {
       clipSegments?: VideoClipSegment[];
       zoomSegments: ZoomSegment[];
       overlaySegments?: OverlayEffectSegment[];
+      calloutLayers?: CalloutLayer[];
+      mediaOverlays?: MediaOverlayLayer[];
+      liveWebcamVideo?: HTMLVideoElement | null;
+      audioConfig?: AudioConfig;
       background: BackgroundConfig;
       frame: FrameConfig;
       cursor: CursorConfig;
@@ -158,6 +174,10 @@ export function useVideoExporter() {
         clipSegments,
         zoomSegments,
         overlaySegments = [],
+        calloutLayers = [],
+        mediaOverlays = [],
+        liveWebcamVideo = null,
+        audioConfig = DEFAULT_AUDIO_CONFIG,
         background,
         frame,
         cursor,
@@ -209,6 +229,9 @@ export function useVideoExporter() {
       // Prepare source drawable (either isolated export <video> or virtual sample canvas)
       let exportVideo: HTMLVideoElement | null = null;
       let sampleCanvas: HTMLCanvasElement | null = null;
+      let bgmAudio: HTMLAudioElement | null = null;
+      let sourceGainNode: GainNode | null = null;
+      let bgmGainNode: GainNode | null = null;
       const audioHolder: {
         ctx: AudioContext | null;
         dest: MediaStreamAudioDestinationNode | null;
@@ -230,13 +253,24 @@ export function useVideoExporter() {
       const hasWhooshSounds = zoomSegments.some(
         (seg) => seg.whooshSound && seg.whooshSound !== 'none'
       );
+      const hasBgm = Boolean(audioConfig.bgmUrl);
+      const effectiveSourceGain =
+        audioConfig.bgmUrl && audioConfig.bgmReplaceOriginal
+          ? 0
+          : Math.max(0, Math.min(1.5, audioConfig.sourceVolume ?? 1));
+      const fadeInSec = Math.max(0, audioConfig.fadeInDuration ?? 0);
+      const fadeOutSec = Math.max(0, audioConfig.fadeOutDuration ?? 0);
+      const bgmTargetVol = Math.max(0, Math.min(1, audioConfig.bgmVolume ?? 0.25));
+
+      const exportOverlayDrawables: Record<string, HTMLImageElement | HTMLVideoElement | null> = {};
+      const exportOverlayVideos: { layer: MediaOverlayLayer; el: HTMLVideoElement }[] = [];
 
       try {
         if (source.origin === 'sample') {
           sampleCanvas = document.createElement('canvas');
           sampleCanvas.width = SAMPLE_WIDTH;
           sampleCanvas.height = SAMPLE_HEIGHT;
-          if (cursor.clickSound || hasWhooshSounds) {
+          if (cursor.clickSound || hasWhooshSounds || hasBgm) {
             ensureExportAudio();
           }
         } else {
@@ -252,22 +286,113 @@ export function useVideoExporter() {
             exportVideo.onerror = () => reject(new Error('Failed to load video for export'));
           });
 
-          // Route audio track cleanly into MediaRecorder stream without speaker echo
+          // Route audio track cleanly through GainNode into MediaRecorder stream without speaker echo
           if (source.hasAudio) {
             try {
               const { ctx: actx, dest: adest } = ensureExportAudio();
               if (actx && adest) {
                 const mediaSource = actx.createMediaElementSource(exportVideo);
-                mediaSource.connect(adest);
+                sourceGainNode = actx.createGain();
+                sourceGainNode.gain.value =
+                  effectiveSourceGain * getAudioFadeMultiplier(0, duration, fadeInSec, fadeOutSec);
+                mediaSource.connect(sourceGainNode);
+                sourceGainNode.connect(adest);
               }
             } catch {
               exportVideo.muted = true;
             }
           } else {
             exportVideo.muted = true;
-            if (cursor.clickSound || hasWhooshSounds) {
+            if (cursor.clickSound || hasWhooshSounds || hasBgm) {
               ensureExportAudio();
             }
+          }
+        }
+
+        // Load optional Background Music track into AudioContext
+        if (audioConfig.bgmUrl) {
+          bgmAudio = document.createElement('audio');
+          bgmAudio.src = audioConfig.bgmUrl;
+          bgmAudio.crossOrigin = 'anonymous';
+          bgmAudio.preload = 'auto';
+          bgmAudio.loop = audioConfig.bgmLoop !== false;
+          await new Promise<void>((resolve) => {
+            const timeout = window.setTimeout(resolve, 2500);
+            if (!bgmAudio) {
+              window.clearTimeout(timeout);
+              resolve();
+              return;
+            }
+            bgmAudio.onloadeddata = () => {
+              window.clearTimeout(timeout);
+              resolve();
+            };
+            bgmAudio.onerror = () => {
+              window.clearTimeout(timeout);
+              resolve();
+            };
+          });
+          try {
+            const { ctx: actx, dest: adest } = ensureExportAudio();
+            if (actx && adest && bgmAudio) {
+              const bgmSrc = actx.createMediaElementSource(bgmAudio);
+              bgmGainNode = actx.createGain();
+              bgmGainNode.gain.value =
+                bgmTargetVol * getAudioFadeMultiplier(0, duration, fadeInSec, fadeOutSec);
+              bgmSrc.connect(bgmGainNode);
+              bgmGainNode.connect(adest);
+            }
+          } catch {
+            bgmAudio = null;
+          }
+        }
+
+        // Preload isolated media overlay images & videos for export
+        for (const layer of mediaOverlays) {
+          if (!layer.visible) continue;
+          if (layer.kind === 'image' && layer.url) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            await new Promise<void>((resolve) => {
+              img.onload = () => resolve();
+              img.onerror = () => resolve();
+              img.src = layer.url!;
+            });
+            exportOverlayDrawables[layer.id] = img;
+          } else if ((layer.kind === 'video' || (layer.kind === 'webcam' && layer.url)) && layer.url) {
+            const vid = document.createElement('video');
+            vid.src = layer.url;
+            vid.playsInline = true;
+            vid.crossOrigin = 'anonymous';
+            vid.preload = 'auto';
+            vid.loop = layer.loop !== false;
+            vid.muted = layer.muted !== false;
+            await new Promise<void>((resolve) => {
+              const t = window.setTimeout(resolve, 2000);
+              vid.onloadeddata = () => {
+                window.clearTimeout(t);
+                resolve();
+              };
+              vid.onerror = () => {
+                window.clearTimeout(t);
+                resolve();
+              };
+            });
+            if (layer.muted === false) {
+              try {
+                const { ctx: actx, dest: adest } = ensureExportAudio();
+                if (actx && adest) {
+                  const mediaSrc = actx.createMediaElementSource(vid);
+                  mediaSrc.connect(adest);
+                }
+              } catch {
+                vid.muted = true;
+              }
+            }
+            exportOverlayDrawables[layer.id] = vid;
+            exportOverlayVideos.push({ layer, el: vid });
+          } else if (layer.kind === 'webcam' && !layer.url) {
+            exportOverlayDrawables[layer.id] = liveWebcamVideo;
           }
         }
 
@@ -315,6 +440,14 @@ export function useVideoExporter() {
             exportVideo.pause();
             exportVideo.src = '';
           }
+          if (bgmAudio) {
+            bgmAudio.pause();
+            bgmAudio.src = '';
+          }
+          for (const item of exportOverlayVideos) {
+            item.el.pause();
+            item.el.src = '';
+          }
           if (audioHolder.ctx && audioHolder.ctx.state !== 'closed') {
             audioHolder.ctx.close().catch(() => {});
           }
@@ -353,6 +486,7 @@ export function useVideoExporter() {
           durationSec: number;
           type: WhooshSoundType;
           volume: number;
+          customUrl?: string | null;
         }[] = [];
 
         for (const seg of zoomSegments) {
@@ -367,6 +501,7 @@ export function useVideoExporter() {
             durationSec: ramp,
             type: seg.whooshSound,
             volume: vol,
+            customUrl: seg.whooshCustomUrl,
           });
           whooshCues.push({
             id: `${seg.id}-out`,
@@ -375,18 +510,64 @@ export function useVideoExporter() {
             durationSec: ramp,
             type: seg.whooshSound,
             volume: vol,
+            customUrl: seg.whooshCustomUrl,
           });
         }
         const playedWhooshIds = new Set<string>();
 
         let clipIdx = 0;
 
+        if (audioHolder.ctx) {
+          if (zoomSegments.some((seg) => seg.whooshSound === 'cinematic')) {
+            await preloadCinematicWhoosh(audioHolder.ctx);
+          }
+          const customUrls = new Set(
+            zoomSegments
+              .map((seg) => (seg.whooshSound === 'custom' ? seg.whooshCustomUrl : null))
+              .filter((u): u is string => Boolean(u))
+          );
+          for (const url of customUrls) {
+            await preloadCustomWhoosh(url, audioHolder.ctx);
+          }
+        }
+
         if (exportVideo) {
           exportVideo.currentTime = spans[0]?.clip.sourceStart ?? 0;
           await exportVideo.play();
         }
+        if (bgmAudio) {
+          bgmAudio.currentTime = 0;
+          bgmAudio.play().catch(() => {});
+        }
 
         recorder.start(200);
+
+        const syncExportOverlayVideos = (editedTime: number) => {
+          for (const { layer, el } of exportOverlayVideos) {
+            if (el.readyState < 1) continue;
+            const visibleNow = isMediaOverlayActiveAtTime(layer, editedTime);
+            if (!visibleNow) {
+              if (!el.paused) el.pause();
+              continue;
+            }
+            const clipStart = layer.alwaysVisible !== false ? 0 : layer.startTime ?? 0;
+            const srcOffset = Math.max(0, layer.sourceOffset ?? 0);
+            const rawLocal = Math.max(0, srcOffset + (editedTime - clipStart));
+            const vidDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+            if (vidDur > 0) {
+              const targetT =
+                layer.loop !== false ? rawLocal % vidDur : Math.min(vidDur - 0.02, rawLocal);
+              if (el.paused) {
+                if (Math.abs(el.currentTime - targetT) > 0.15) {
+                  el.currentTime = targetT;
+                }
+                el.play().catch(() => {});
+              } else if (Math.abs(el.currentTime - targetT) > 0.35) {
+                el.currentTime = targetT;
+              }
+            }
+          }
+        };
 
         const renderLoop = () => {
           if (cancelFlagRef.current) return;
@@ -398,6 +579,7 @@ export function useVideoExporter() {
           if (source.origin === 'sample' && sampleCanvas) {
             editedT = Math.min(duration, (performance.now() - exportStartWall) / 1000);
             sourceT = editedTimeToSourceTime(editedT, effectiveClips, source.duration).sourceTime;
+            syncExportOverlayVideos(editedT);
             renderSampleFrameToCanvas(sampleCanvas, sourceT);
             renderStudioFrame({
               ctx: exportCtx,
@@ -409,12 +591,16 @@ export function useVideoExporter() {
               currentTime: editedT,
               cursorTime: sourceT,
               zoomSegments,
+              clipSegments: effectiveClips,
               overlaySegments,
+              calloutLayers,
               background,
               frame,
               cursor,
               cursorTrack: source.cursorTrack,
               bgImageElement,
+              mediaOverlays,
+              mediaOverlayDrawables: exportOverlayDrawables,
               showFocusGuide: false,
               showCustomCursorArrow: true,
             });
@@ -445,6 +631,7 @@ export function useVideoExporter() {
             );
             editedT = Math.min(duration, activeSpan.editedStart + localOffset);
             sourceT = rawVideoT;
+            syncExportOverlayVideos(editedT);
 
             renderStudioFrame({
               ctx: exportCtx,
@@ -456,12 +643,16 @@ export function useVideoExporter() {
               currentTime: editedT,
               cursorTime: sourceT,
               zoomSegments,
+              clipSegments: effectiveClips,
               overlaySegments,
+              calloutLayers,
               background,
               frame,
               cursor,
               cursorTrack: source.cursorTrack,
               bgImageElement,
+              mediaOverlays,
+              mediaOverlayDrawables: exportOverlayDrawables,
               showFocusGuide: false,
               showCustomCursorArrow: false,
             });
@@ -469,6 +660,14 @@ export function useVideoExporter() {
             if (exportVideo.ended || editedT >= duration - 0.025) {
               finished = true;
             }
+          }
+
+          const fadeEnv = getAudioFadeMultiplier(editedT, duration, fadeInSec, fadeOutSec);
+          if (sourceGainNode) {
+            sourceGainNode.gain.value = effectiveSourceGain * fadeEnv;
+          }
+          if (bgmGainNode) {
+            bgmGainNode.gain.value = bgmTargetVol * fadeEnv;
           }
 
           if (!isPro) {
@@ -498,6 +697,7 @@ export function useVideoExporter() {
                 playedWhooshIds.add(cue.id);
                 playWhooshSoundEffect({
                   type: cue.type,
+                  customUrl: cue.customUrl,
                   direction: cue.direction,
                   durationSec: cue.durationSec,
                   volume: cue.volume,
@@ -527,6 +727,14 @@ export function useVideoExporter() {
         if (exportVideo) {
           exportVideo.pause();
           exportVideo.src = '';
+        }
+        if (bgmAudio) {
+          bgmAudio.pause();
+          bgmAudio.src = '';
+        }
+        for (const item of exportOverlayVideos) {
+          item.el.pause();
+          item.el.src = '';
         }
         if (audioHolder.ctx && audioHolder.ctx.state !== 'closed') {
           audioHolder.ctx.close().catch(() => {});

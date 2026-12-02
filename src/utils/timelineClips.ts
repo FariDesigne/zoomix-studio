@@ -1,4 +1,6 @@
 import {
+  CalloutLayer,
+  MediaOverlayLayer,
   OverlayEffectSegment,
   VideoClipSegment,
   ZoomSegment,
@@ -137,11 +139,13 @@ export function splitClipAtEditedTime(
         id: span.clip.id,
         sourceStart: span.clip.sourceStart,
         sourceEnd: splitSource,
+        transitionIn: span.clip.transitionIn,
       };
       const right: VideoClipSegment = {
         id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         sourceStart: splitSource,
         sourceEnd: span.clip.sourceEnd,
+        transitionOut: span.clip.transitionOut,
       };
       const next = [...clips];
       next.splice(i, 1, left, right);
@@ -205,15 +209,103 @@ function shiftSegmentsAfterRemoval<T extends { startTime: number; endTime: numbe
   return result;
 }
 
+export function getMediaOverlayTimeBounds(
+  layer: MediaOverlayLayer,
+  totalDuration: number
+): { startTime: number; endTime: number } {
+  const safeTotal = Math.max(0.4, totalDuration);
+  if (layer.alwaysVisible !== false) {
+    return { startTime: 0, endTime: safeTotal };
+  }
+  const start = Math.max(0, Math.min(safeTotal - 0.3, layer.startTime ?? 0));
+  const end = Math.max(start + 0.3, Math.min(safeTotal, layer.endTime ?? safeTotal));
+  return {
+    startTime: Number(start.toFixed(2)),
+    endTime: Number(end.toFixed(2)),
+  };
+}
+
+export function splitMediaOverlayAtTime(
+  layer: MediaOverlayLayer,
+  splitTime: number,
+  totalDuration: number
+): [MediaOverlayLayer, MediaOverlayLayer] | null {
+  const { startTime, endTime } = getMediaOverlayTimeBounds(layer, totalDuration);
+  const minPiece = 0.25;
+  if (splitTime - startTime < minPiece || endTime - splitTime < minPiece) {
+    return null;
+  }
+
+  const splitPoint = Number(splitTime.toFixed(2));
+  const baseOffset = Math.max(0, layer.sourceOffset ?? 0);
+
+  const left: MediaOverlayLayer = {
+    ...layer,
+    alwaysVisible: false,
+    startTime: Number(startTime.toFixed(2)),
+    endTime: splitPoint,
+    sourceOffset: baseOffset,
+  };
+
+  const right: MediaOverlayLayer = {
+    ...layer,
+    id: `${layer.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    alwaysVisible: false,
+    startTime: splitPoint,
+    endTime: Number(endTime.toFixed(2)),
+    sourceOffset: Number((baseOffset + (splitPoint - startTime)).toFixed(2)),
+  };
+
+  return [left, right];
+}
+
+function shiftMediaOverlaysAfterRemoval(
+  layers: MediaOverlayLayer[],
+  removedStart: number,
+  removedEnd: number,
+  newTotalDuration: number
+): MediaOverlayLayer[] {
+  const result: MediaOverlayLayer[] = [];
+  for (const layer of layers) {
+    if (layer.alwaysVisible !== false) {
+      result.push(layer);
+      continue;
+    }
+    const startTime = layer.startTime ?? 0;
+    const endTime = layer.endTime ?? newTotalDuration;
+    const shifted = shiftSegmentsAfterRemoval(
+      [{ startTime, endTime }],
+      removedStart,
+      removedEnd,
+      newTotalDuration
+    );
+    if (shifted.length > 0) {
+      const next = shifted[0];
+      const trimStartDelta = Math.max(0, next.startTime - startTime);
+      result.push({
+        ...layer,
+        startTime: next.startTime,
+        endTime: next.endTime,
+        sourceOffset: Number(((layer.sourceOffset ?? 0) + (startTime < removedEnd && endTime > removedStart && startTime >= removedStart ? 0 : trimStartDelta)).toFixed(2)),
+      });
+    }
+  }
+  return result;
+}
+
 export function deleteClipAndShiftEffects(
   clips: VideoClipSegment[],
   clipId: string,
   zoomSegments: ZoomSegment[],
-  overlaySegments: OverlayEffectSegment[]
+  overlaySegments: OverlayEffectSegment[],
+  mediaOverlays: MediaOverlayLayer[] = [],
+  calloutLayers: CalloutLayer[] = []
 ): {
   clips: VideoClipSegment[];
   zoomSegments: ZoomSegment[];
   overlaySegments: OverlayEffectSegment[];
+  mediaOverlays: MediaOverlayLayer[];
+  calloutLayers: CalloutLayer[];
   newPlayhead: number;
 } | null {
   if (clips.length <= 1) return null;
@@ -238,6 +330,18 @@ export function deleteClipAndShiftEffects(
       targetSpan.editedEnd,
       nextTotalDur
     ),
+    mediaOverlays: shiftMediaOverlaysAfterRemoval(
+      mediaOverlays,
+      targetSpan.editedStart,
+      targetSpan.editedEnd,
+      nextTotalDur
+    ),
+    calloutLayers: shiftSegmentsAfterRemoval(
+      calloutLayers,
+      targetSpan.editedStart,
+      targetSpan.editedEnd,
+      nextTotalDur
+    ),
     newPlayhead: Math.min(nextTotalDur, targetSpan.editedStart),
   };
 }
@@ -249,11 +353,15 @@ export function applyClipTrimAndShiftEffects(
   nextSourceBoundary: number,
   maxSourceDuration: number,
   zoomSegments: ZoomSegment[],
-  overlaySegments: OverlayEffectSegment[]
+  overlaySegments: OverlayEffectSegment[],
+  mediaOverlays: MediaOverlayLayer[] = [],
+  calloutLayers: CalloutLayer[] = []
 ): {
   clips: VideoClipSegment[];
   zoomSegments: ZoomSegment[];
   overlaySegments: OverlayEffectSegment[];
+  mediaOverlays: MediaOverlayLayer[];
+  calloutLayers: CalloutLayer[];
 } | null {
   const spans = buildEditedClipSpans(clips);
   const targetIdx = spans.findIndex((s) => s.clip.id === clipId);
@@ -303,6 +411,27 @@ export function applyClipTrimAndShiftEffects(
               }
             : s
         ),
+        mediaOverlays: mediaOverlays.map((m) => {
+          if (m.alwaysVisible !== false) return m;
+          const st = m.startTime ?? 0;
+          const en = m.endTime ?? nextTotal;
+          return st >= targetSpan.editedStart
+            ? {
+                ...m,
+                startTime: Number(Math.min(nextTotal, st + expand).toFixed(2)),
+                endTime: Number(Math.min(nextTotal, en + expand).toFixed(2)),
+              }
+            : m;
+        }),
+        calloutLayers: calloutLayers.map((c) =>
+          c.startTime >= targetSpan.editedStart
+            ? {
+                ...c,
+                startTime: Number(Math.min(nextTotal, c.startTime + expand).toFixed(2)),
+                endTime: Number(Math.min(nextTotal, c.endTime + expand).toFixed(2)),
+              }
+            : c
+        ),
       };
     }
   } else {
@@ -342,6 +471,27 @@ export function applyClipTrimAndShiftEffects(
               }
             : s
         ),
+        mediaOverlays: mediaOverlays.map((m) => {
+          if (m.alwaysVisible !== false) return m;
+          const st = m.startTime ?? 0;
+          const en = m.endTime ?? nextTotal;
+          return st >= targetSpan.editedEnd - 0.01
+            ? {
+                ...m,
+                startTime: Number(Math.min(nextTotal, st + expand).toFixed(2)),
+                endTime: Number(Math.min(nextTotal, en + expand).toFixed(2)),
+              }
+            : m;
+        }),
+        calloutLayers: calloutLayers.map((c) =>
+          c.startTime >= targetSpan.editedEnd - 0.01
+            ? {
+                ...c,
+                startTime: Number(Math.min(nextTotal, c.startTime + expand).toFixed(2)),
+                endTime: Number(Math.min(nextTotal, c.endTime + expand).toFixed(2)),
+              }
+            : c
+        ),
       };
     }
   }
@@ -351,5 +501,7 @@ export function applyClipTrimAndShiftEffects(
     clips: nextClips,
     zoomSegments: shiftSegmentsAfterRemoval(zoomSegments, removedStart, removedEnd, nextTotal),
     overlaySegments: shiftSegmentsAfterRemoval(overlaySegments, removedStart, removedEnd, nextTotal),
+    mediaOverlays: shiftMediaOverlaysAfterRemoval(mediaOverlays, removedStart, removedEnd, nextTotal),
+    calloutLayers: shiftSegmentsAfterRemoval(calloutLayers, removedStart, removedEnd, nextTotal),
   };
 }

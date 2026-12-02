@@ -6,32 +6,43 @@ import { LicenseModal } from './components/LicenseModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PreviewStage } from './components/PreviewStage';
 import { SaveProjectModal } from './components/SaveProjectModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { SourceHub } from './components/SourceHub';
-import { TimelineEditor } from './components/TimelineEditor';
+import { TimelineEditor, TransitionSlotSelection } from './components/TimelineEditor';
 import { TopBar } from './components/TopBar';
 import { probeVideoMetadata, RecorderOptions, useScreenRecorder } from './hooks/useScreenRecorder';
+import { useMediaOverlays } from './hooks/useMediaOverlays';
 import { useVideoExporter } from './hooks/useVideoExporter';
+import { AdminLicensesModal } from './components/AdminLicensesModal';
 import {
   activateLicenseKey,
   hydrateAndSyncLicense,
+  LicenseActivationResult,
   readLicenseSync,
   StoredLicenseRecord,
 } from './utils/license';
 import { translations } from './i18n/translations';
 import {
+  AudioConfig,
   BackgroundConfig,
+  CalloutKind,
+  CalloutLayer,
   CursorConfig,
   CursorPoint,
   FrameConfig,
   InspectorTab,
   Language,
+  MediaOverlayLayer,
   OverlayEffectSegment,
   SavedProjectSummary,
+  ShortcutMap,
   StudioNotification,
+  ThemeMode,
   VideoClipSegment,
   VideoSource,
   WhooshSoundType,
   ZoomSegment,
+  ZoomTransitionConfig,
 } from './types/studio';
 import {
   deleteProjectFromDB,
@@ -41,7 +52,11 @@ import {
   saveProjectToDB,
 } from './utils/projectStorage';
 import { playClickSoundEffect } from './utils/clickSound';
-import { playWhooshSoundEffect } from './utils/whooshSound';
+import {
+  playWhooshSoundEffect,
+  preloadCinematicWhoosh,
+  preloadCustomWhoosh,
+} from './utils/whooshSound';
 import {
   applyClipTrimAndShiftEffects,
   buildEditedClipSpans,
@@ -50,7 +65,9 @@ import {
   deleteClipAndShiftEffects,
   editedTimeToSourceTime,
   getEditedDuration,
+  getMediaOverlayTimeBounds,
   splitClipAtEditedTime,
+  splitMediaOverlayAtTime,
 } from './utils/timelineClips';
 import {
   captureVideoFrameToCache,
@@ -64,15 +81,23 @@ interface EditorSnapshot {
   selectedSegmentId: string | null;
   overlaySegments: OverlayEffectSegment[];
   selectedOverlayId: string | null;
+  calloutLayers: CalloutLayer[];
+  selectedCalloutId: string | null;
+  mediaOverlays: MediaOverlayLayer[];
+  selectedMediaOverlayId: string | null;
   frame: FrameConfig;
   background: BackgroundConfig;
   cursor: CursorConfig;
+  audio: AudioConfig;
   cursorTrack: CursorPoint[] | undefined;
 }
 import {
+  DEFAULT_AUDIO_CONFIG,
   DEFAULT_BACKGROUND_CONFIG,
   DEFAULT_CURSOR_CONFIG,
   DEFAULT_FRAME_CONFIG,
+  DEFAULT_SHORTCUTS,
+  getAudioFadeMultiplier,
 } from './utils/presets';
 import {
   createSampleZoomSegments,
@@ -83,14 +108,55 @@ import {
 } from './utils/sampleGenerator';
 
 export default function App() {
-  const [lang, setLang] = useState<Language>('ar');
+  const [lang, setLang] = useState<Language>(() => {
+    try {
+      return window.localStorage.getItem('zoomix_studio_lang_v1') === 'en' ? 'en' : 'ar';
+    } catch {
+      return 'ar';
+    }
+  });
   const t = translations[lang];
 
-  // Sync HTML dir and lang attributes
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      return window.localStorage.getItem('zoomix_studio_theme_v1') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  // Sync HTML dir, lang attributes, and Tauri native WebView locale preference
   useEffect(() => {
     document.documentElement.lang = lang === 'ar' ? 'ar-u-nu-latn' : 'en';
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    try {
+      window.localStorage.setItem('zoomix_studio_lang_v1', lang);
+    } catch {
+      // Ignore storage restrictions
+    }
+    const tauriInvoke = (
+      window as unknown as {
+        __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
+      }
+    ).__TAURI__?.core?.invoke;
+    if (typeof tauriInvoke === 'function') {
+      tauriInvoke('set_app_language', { lang }).catch(() => {});
+    }
   }, [lang]);
+
+  // Sync Soft Daylight / Dark Theme across DOM, localStorage, and theme-color meta
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'light' ? '#EFECE6' : '#0B0D12');
+    }
+    try {
+      window.localStorage.setItem('zoomix_studio_theme_v1', theme);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [theme]);
 
   // Project Source & Playback
   const [source, setSource] = useState<VideoSource | null>(null);
@@ -103,25 +169,64 @@ export default function App() {
   // Studio Editing State
   const [clipSegments, setClipSegments] = useState<VideoClipSegment[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedTransition, setSelectedTransition] = useState<TransitionSlotSelection | null>(null);
   const [zoomSegments, setZoomSegments] = useState<ZoomSegment[]>([]);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null);
   const [overlaySegments, setOverlaySegments] = useState<OverlayEffectSegment[]>([]);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
-  const [keyboardTarget, setKeyboardTarget] = useState<'clip' | 'zoom' | 'overlay' | null>(null);
+  const [calloutLayers, setCalloutLayers] = useState<CalloutLayer[]>([]);
+  const [selectedCalloutId, setSelectedCalloutId] = useState<string | null>(null);
+  const [mediaOverlays, setMediaOverlays] = useState<MediaOverlayLayer[]>([]);
+  const [selectedMediaOverlayId, setSelectedMediaOverlayId] = useState<string | null>(null);
+  const [keyboardTarget, setKeyboardTarget] = useState<
+    'clip' | 'zoom' | 'overlay' | 'media' | 'callout' | null
+  >(null);
   const [activeTab, setActiveTab] = useState<InspectorTab>('zoom');
   const [isPickingFocus, setIsPickingFocus] = useState(false);
 
   const [frame, setFrame] = useState<FrameConfig>(DEFAULT_FRAME_CONFIG);
   const [background, setBackground] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_CONFIG);
   const [cursor, setCursor] = useState<CursorConfig>(DEFAULT_CURSOR_CONFIG);
+  const [audioConfig, setAudioConfig] = useState<AudioConfig>(DEFAULT_AUDIO_CONFIG);
   const [bgImageElement, setBgImageElement] = useState<HTMLImageElement | null>(null);
+
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => {
+    try {
+      const raw = window.localStorage.getItem('zoomix_studio_shortcuts_v1');
+      if (raw) {
+        return { ...DEFAULT_SHORTCUTS, ...(JSON.parse(raw) as Partial<ShortcutMap>) };
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return { ...DEFAULT_SHORTCUTS };
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('zoomix_studio_shortcuts_v1', JSON.stringify(shortcuts));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [shortcuts]);
+
+  const mediaOverlayMgr = useMediaOverlays(mediaOverlays);
 
   // Modals & Notices
   const [showSourceModal, setShowSourceModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [license, setLicense] = useState<StoredLicenseRecord | null>(() => readLicenseSync());
   const [showLicenseModal, setShowLicenseModal] = useState(false);
+  const [showAdminLicensesModal, setShowAdminLicensesModal] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('admin');
+      return p === '1' || p === 'licenses';
+    } catch {
+      return false;
+    }
+  });
   const [lockedFeatureName, setLockedFeatureName] = useState<string | null>(null);
   const isPro = Boolean(license);
   const [isSavingProject, setIsSavingProject] = useState(false);
@@ -136,6 +241,8 @@ export default function App() {
   const lastHistoryPushRef = useRef<number>(0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fullscreenToggleRef = useRef<(() => void) | null>(null);
   const rafPlaybackRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number>(0);
   const pendingSeekTimeRef = useRef<number | null>(null);
@@ -165,10 +272,14 @@ export default function App() {
     clipSegments,
     zoomSegments,
     overlaySegments,
+    calloutLayers,
+    mediaOverlays,
     frame,
     background,
     cursor,
+    audio: audioConfig,
     bgImageElement,
+    mediaOverlayDrawables: mediaOverlayMgr.drawables,
     activeProjectName,
   });
   latestEditorStateRef.current = {
@@ -177,10 +288,14 @@ export default function App() {
     clipSegments,
     zoomSegments,
     overlaySegments,
+    calloutLayers,
+    mediaOverlays,
     frame,
     background,
     cursor,
+    audio: audioConfig,
     bgImageElement,
+    mediaOverlayDrawables: mediaOverlayMgr.drawables,
     activeProjectName,
   };
 
@@ -192,9 +307,14 @@ export default function App() {
       selectedSegmentId,
       overlaySegments,
       selectedOverlayId,
+      calloutLayers,
+      selectedCalloutId,
+      mediaOverlays,
+      selectedMediaOverlayId,
       frame,
       background,
       cursor,
+      audio: audioConfig,
       cursorTrack: source?.cursorTrack,
     };
   }, [
@@ -204,9 +324,14 @@ export default function App() {
     selectedSegmentId,
     overlaySegments,
     selectedOverlayId,
+    calloutLayers,
+    selectedCalloutId,
+    mediaOverlays,
+    selectedMediaOverlayId,
     frame,
     background,
     cursor,
+    audioConfig,
     source?.cursorTrack,
   ]);
 
@@ -231,9 +356,14 @@ export default function App() {
     setSelectedSegmentId(snap.selectedSegmentId);
     setOverlaySegments(snap.overlaySegments);
     setSelectedOverlayId(snap.selectedOverlayId);
+    setCalloutLayers(snap.calloutLayers);
+    setSelectedCalloutId(snap.selectedCalloutId);
+    setMediaOverlays(snap.mediaOverlays);
+    setSelectedMediaOverlayId(snap.selectedMediaOverlayId);
     setFrame(snap.frame);
     setBackground(snap.background);
     setCursor(snap.cursor);
+    setAudioConfig(snap.audio);
     setSource((curr) => (curr ? { ...curr, cursorTrack: snap.cursorTrack } : curr));
   }, []);
 
@@ -279,11 +409,15 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
-    hydrateAndSyncLicense().then((synced) => {
-      if (mounted && synced) {
-        setLicense(synced);
-      }
-    });
+    hydrateAndSyncLicense()
+      .then((synced) => {
+        if (mounted) {
+          setLicense(synced);
+        }
+      })
+      .catch(() => {
+        // Keep current local hardware-matched state if verification threw unexpectedly
+      });
     return () => {
       mounted = false;
     };
@@ -295,14 +429,13 @@ export default function App() {
   }, []);
 
   const handleActivateLicense = useCallback(
-    async (rawKey: string) => {
+    async (rawKey: string): Promise<LicenseActivationResult> => {
       const res = await activateLicenseKey(rawKey);
       if (res.valid && res.record) {
         setLicense(res.record);
         pushNotice('success', t.licenseSuccessTitle);
-        return true;
       }
-      return false;
+      return res;
     },
     [pushNotice, t.licenseSuccessTitle]
   );
@@ -381,12 +514,16 @@ export default function App() {
         videoElement: opts.snapshotOverride ? null : videoRef.current,
         currentTime: snap.currentTime,
         cursorTime: thumbCursorTime,
+        clipSegments: snap.clipSegments,
         zoomSegments: snap.zoomSegments,
         overlaySegments: snap.overlaySegments,
+        calloutLayers: snap.calloutLayers,
         background: snap.background,
         frame: snap.frame,
         cursor: snap.cursor,
         bgImageElement: snap.bgImageElement,
+        mediaOverlays: snap.mediaOverlays,
+        mediaOverlayDrawables: snap.mediaOverlayDrawables,
       });
 
       const task = saveQueueRef.current
@@ -401,9 +538,12 @@ export default function App() {
             clipSegments: snap.clipSegments,
             zoomSegments: snap.zoomSegments,
             overlaySegments: snap.overlaySegments,
+            calloutLayers: snap.calloutLayers,
+            mediaOverlays: snap.mediaOverlays,
             frame: snap.frame,
             background: snap.background,
             cursor: snap.cursor,
+            audio: snap.audio,
             thumbnailDataUrl: thumb,
             skipVideoBlob,
             skipBgBlob,
@@ -504,9 +644,12 @@ export default function App() {
     clipSegments,
     zoomSegments,
     overlaySegments,
+    calloutLayers,
+    mediaOverlays,
     frame,
     background,
     cursor,
+    audioConfig,
     activeProjectName,
     enqueueProjectSave,
     flushPendingProjectSave,
@@ -555,7 +698,11 @@ export default function App() {
   }, [flushPendingProjectSave]);
 
   const handleLoadNewSource = useCallback(
-    (nextSource: VideoSource, initialZooms: ZoomSegment[] = []) => {
+    (
+      nextSource: VideoSource,
+      initialZooms: ZoomSegment[] = [],
+      nextMediaOverlays?: MediaOverlayLayer[]
+    ) => {
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
@@ -592,10 +739,26 @@ export default function App() {
       const initialClips = createInitialClipSegments(nextSource.duration);
       setClipSegments(initialClips);
       setSelectedClipId(initialClips[0]?.id || null);
+      setSelectedTransition(null);
       setZoomSegments(initialZooms);
       setSelectedSegmentId(initialZooms[0]?.id || null);
       setOverlaySegments([]);
       setSelectedOverlayId(null);
+      setCalloutLayers([]);
+      setSelectedCalloutId(null);
+      setAudioConfig((prev) => {
+        if (prev.bgmUrl && prev.bgmUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(prev.bgmUrl);
+        }
+        return DEFAULT_AUDIO_CONFIG;
+      });
+      if (nextMediaOverlays !== undefined) {
+        setMediaOverlays(nextMediaOverlays);
+        setSelectedMediaOverlayId(nextMediaOverlays[0]?.id || null);
+      } else {
+        setMediaOverlays([]);
+        setSelectedMediaOverlayId(null);
+      }
       setActiveProjectId(null);
       setActiveProjectName(nextSource.name.replace(/\.[^/.]+$/, ''));
       setPastHistory([]);
@@ -690,17 +853,34 @@ export default function App() {
         });
         setFrame({ ...DEFAULT_FRAME_CONFIG, ...loaded.summary.frame });
         setCursor({ ...DEFAULT_CURSOR_CONFIG, ...loaded.summary.cursor });
+        setAudioConfig((prev) => {
+          if (prev.bgmUrl && prev.bgmUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(prev.bgmUrl);
+          }
+          return {
+            ...DEFAULT_AUDIO_CONFIG,
+            ...(loaded.summary.audio || {}),
+            bgmUrl: loaded.bgmUrl,
+          };
+        });
         const loadedClips =
           loaded.summary.clipSegments && loaded.summary.clipSegments.length > 0
             ? loaded.summary.clipSegments
             : createInitialClipSegments(loaded.source.duration);
         const loadedOverlays = loaded.summary.overlaySegments || [];
+        const loadedCallouts = loaded.summary.calloutLayers || [];
+        const loadedMediaOverlays = loaded.mediaOverlays || [];
         setClipSegments(loadedClips);
         setSelectedClipId(loadedClips[0]?.id || null);
+        setSelectedTransition(null);
         setZoomSegments(loaded.summary.zoomSegments);
         setSelectedSegmentId(loaded.summary.zoomSegments[0]?.id || null);
         setOverlaySegments(loadedOverlays);
         setSelectedOverlayId(loadedOverlays[0]?.id || null);
+        setCalloutLayers(loadedCallouts);
+        setSelectedCalloutId(null);
+        setMediaOverlays(loadedMediaOverlays);
+        setSelectedMediaOverlayId(loadedMediaOverlays[0]?.id || null);
         setActiveProjectId(loaded.summary.id);
         setActiveProjectName(loaded.summary.name);
         setPastHistory([]);
@@ -733,8 +913,32 @@ export default function App() {
 
   // Screen Recorder Hook
   const recorder = useScreenRecorder({
-    onComplete: (recordedSource) => {
-      handleLoadNewSource(recordedSource, []);
+    onComplete: (recordedSource, recordedWebcam) => {
+      const currentLayers = latestEditorStateRef.current.mediaOverlays;
+      const convertedOverlays: MediaOverlayLayer[] = [];
+
+      for (const layer of currentLayers) {
+        if (layer.kind === 'webcam' && !layer.url) {
+          if (layer.visible && recordedWebcam) {
+            convertedOverlays.push({
+              ...layer,
+              url: recordedWebcam.url,
+              rectAspect: Number(
+                (recordedWebcam.height / Math.max(1, recordedWebcam.width)).toFixed(3)
+              ),
+              muted: true,
+              loop: false,
+            });
+          }
+        } else {
+          convertedOverlays.push(layer);
+        }
+      }
+
+      if (mediaOverlayMgr.webcamStatus === 'active') {
+        mediaOverlayMgr.stopWebcam();
+      }
+      handleLoadNewSource(recordedSource, [], convertedOverlays);
     },
     onNotice: (tone, msgKey) => {
       pushNotice(tone, translations[lang][msgKey]);
@@ -829,7 +1033,7 @@ export default function App() {
     if (!video || !source || source.origin === 'sample') return;
     video.src = source.url;
     video.playbackRate = playbackRate;
-    video.muted = isMuted;
+    video.muted = isMuted || (Boolean(audioConfig.bgmUrl) && audioConfig.bgmReplaceOriginal);
     video.load();
   }, [source]);
 
@@ -839,13 +1043,81 @@ export default function App() {
     }
   }, [playbackRate]);
 
+  // Sync background music <audio> source
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.muted = isMuted;
+    const bgm = bgmAudioRef.current;
+    if (!bgm) return;
+    if (!audioConfig.bgmUrl) {
+      bgm.pause();
+      bgm.removeAttribute('src');
+      bgm.load();
+      return;
     }
-  }, [isMuted]);
+    bgm.src = audioConfig.bgmUrl;
+    bgm.loop = audioConfig.bgmLoop;
+    bgm.playbackRate = playbackRate;
+    bgm.load();
+  }, [audioConfig.bgmUrl]);
+
+  const { syncVideoOverlays } = mediaOverlayMgr;
+  useEffect(() => {
+    if (!source) return;
+    syncVideoOverlays(currentTime, isPlaying, playbackRate);
+  }, [source, currentTime, isPlaying, playbackRate, syncVideoOverlays]);
 
   const editedDuration = source ? getEditedDuration(clipSegments, source.duration) : 1;
+
+  // Live audio envelope (volume + fade in/out + BGM replace/mix)
+  useEffect(() => {
+    if (!source) return;
+    const env = getAudioFadeMultiplier(
+      currentTime,
+      editedDuration,
+      audioConfig.fadeInDuration,
+      audioConfig.fadeOutDuration
+    );
+    if (videoRef.current) {
+      videoRef.current.muted =
+        isMuted || (Boolean(audioConfig.bgmUrl) && audioConfig.bgmReplaceOriginal);
+      videoRef.current.volume = Math.max(
+        0,
+        Math.min(1, audioConfig.sourceVolume * env)
+      );
+    }
+    const bgm = bgmAudioRef.current;
+    if (bgm && audioConfig.bgmUrl) {
+      bgm.loop = audioConfig.bgmLoop;
+      bgm.playbackRate = playbackRate;
+      bgm.muted = isMuted;
+      bgm.volume = Math.max(0, Math.min(1, audioConfig.bgmVolume * env));
+    }
+  }, [source, currentTime, editedDuration, isMuted, playbackRate, audioConfig]);
+
+  // Sync BGM playback & seek position with studio transport
+  useEffect(() => {
+    const bgm = bgmAudioRef.current;
+    if (!bgm || !audioConfig.bgmUrl || !source) return;
+    if (isPlaying) {
+      const dur = Number.isFinite(bgm.duration) && bgm.duration > 0 ? bgm.duration : 0;
+      const targetTime =
+        dur > 0
+          ? audioConfig.bgmLoop
+            ? currentTimeRef.current % dur
+            : Math.min(dur, currentTimeRef.current)
+          : currentTimeRef.current;
+      if (Math.abs(bgm.currentTime - targetTime) > 0.25) {
+        try {
+          bgm.currentTime = targetTime;
+        } catch {
+          // Ignore seek before metadata loaded
+        }
+      }
+      bgm.play().catch(() => {});
+    } else if (!bgm.paused) {
+      bgm.pause();
+    }
+  }, [isPlaying, audioConfig.bgmUrl, audioConfig.bgmLoop, source]);
+
   const currentSourceTime = source
     ? editedTimeToSourceTime(currentTime, clipSegments, source.duration).sourceTime
     : 0;
@@ -945,6 +1217,20 @@ export default function App() {
   const lastPreviewSourceTimeRef = useRef<number>(0);
   const wasPlayingRef = useRef<boolean>(false);
   useEffect(() => {
+    if (zoomSegments.some((seg) => seg.whooshSound === 'cinematic')) {
+      void preloadCinematicWhoosh();
+    }
+    const customUrls = new Set(
+      zoomSegments
+        .map((seg) => (seg.whooshSound === 'custom' ? seg.whooshCustomUrl : null))
+        .filter((u): u is string => Boolean(u))
+    );
+    customUrls.forEach((url) => {
+      void preloadCustomWhoosh(url);
+    });
+  }, [zoomSegments]);
+
+  useEffect(() => {
     const justStarted = isPlaying && !wasPlayingRef.current;
     wasPlayingRef.current = isPlaying;
 
@@ -987,6 +1273,7 @@ export default function App() {
         if (seg.startTime > prevT && seg.startTime <= currentTime) {
           playWhooshSoundEffect({
             type: seg.whooshSound,
+            customUrl: seg.whooshCustomUrl,
             direction: 'in',
             durationSec: effectiveDuration,
             volume: vol,
@@ -995,6 +1282,7 @@ export default function App() {
         if (outStart > prevT && outStart <= currentTime) {
           playWhooshSoundEffect({
             type: seg.whooshSound,
+            customUrl: seg.whooshCustomUrl,
             direction: 'out',
             durationSec: effectiveDuration,
             volume: vol,
@@ -1040,8 +1328,24 @@ export default function App() {
           video.currentTime = mappedSourceTime;
         }
       }
+
+      const bgm = bgmAudioRef.current;
+      if (bgm && audioConfig.bgmUrl) {
+        const bgmDur = Number.isFinite(bgm.duration) && bgm.duration > 0 ? bgm.duration : 0;
+        const targetBgmTime =
+          bgmDur > 0
+            ? audioConfig.bgmLoop
+              ? clampedEdited % bgmDur
+              : Math.min(bgmDur, clampedEdited)
+            : clampedEdited;
+        try {
+          bgm.currentTime = targetBgmTime;
+        } catch {
+          // Ignore seek before metadata ready
+        }
+      }
     },
-    [source, clipSegments]
+    [source, clipSegments, audioConfig.bgmUrl, audioConfig.bgmLoop]
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -1051,6 +1355,16 @@ export default function App() {
     }
     setIsPlaying((p) => !p);
   }, [source, isPlaying, currentTime, editedDuration, handleSeek]);
+
+  const handleClearStageSelection = useCallback(() => {
+    setSelectedSegmentId(null);
+    setSelectedOverlayId(null);
+    setSelectedCalloutId(null);
+    setSelectedMediaOverlayId(null);
+    setSelectedTransition(null);
+    setIsPickingFocus(false);
+    setKeyboardTarget(null);
+  }, []);
 
   // Zoom CRUD (Centered on Playhead)
   const handleAddZoomAtPlayhead = useCallback(() => {
@@ -1104,24 +1418,64 @@ export default function App() {
     [selectedSegmentId, recordUndoCheckpoint]
   );
 
+  const findAdjacentDuplicateRange = (
+    startTime: number,
+    endTime: number,
+    totalDuration: number
+  ): { startTime: number; endTime: number } | null => {
+    const len = Math.max(0.4, endTime - startTime);
+    const gap = 0.15;
+    const minLen = 0.4;
+
+    if (endTime + gap + len <= totalDuration + 0.001) {
+      const s = endTime + gap;
+      return { startTime: Number(s.toFixed(2)), endTime: Number(Math.min(totalDuration, s + len).toFixed(2)) };
+    }
+    if (startTime - gap - len >= -0.001) {
+      const e = startTime - gap;
+      return { startTime: Number(Math.max(0, e - len).toFixed(2)), endTime: Number(e.toFixed(2)) };
+    }
+    if (totalDuration - (endTime + gap) >= minLen) {
+      return { startTime: Number((endTime + gap).toFixed(2)), endTime: Number(totalDuration.toFixed(2)) };
+    }
+    if (startTime - gap >= minLen) {
+      return { startTime: 0, endTime: Number((startTime - gap).toFixed(2)) };
+    }
+    if (totalDuration - endTime >= minLen) {
+      return { startTime: Number(endTime.toFixed(2)), endTime: Number(totalDuration.toFixed(2)) };
+    }
+    if (startTime >= minLen) {
+      return { startTime: 0, endTime: Number(startTime.toFixed(2)) };
+    }
+    if (totalDuration >= minLen) {
+      const clampedLen = Math.min(len, totalDuration);
+      const fallbackStart = Math.max(0, Math.min(totalDuration - clampedLen, startTime + 0.3));
+      return {
+        startTime: Number(fallbackStart.toFixed(2)),
+        endTime: Number(Math.min(totalDuration, fallbackStart + clampedLen).toFixed(2)),
+      };
+    }
+    return null;
+  };
+
   const handleDuplicateSegment = useCallback(
     (id: string) => {
       if (!source) return;
       const target = zoomSegments.find((s) => s.id === id);
       if (!target) return;
-      const len = target.endTime - target.startTime;
-      const nextStart = Math.min(editedDuration - len, target.endTime + 0.3);
-      if (nextStart <= target.startTime) return;
+      const placement = findAdjacentDuplicateRange(target.startTime, target.endTime, editedDuration);
+      if (!placement) return;
 
       recordUndoCheckpoint();
       const copy: ZoomSegment = {
         ...target,
         id: `zoom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        startTime: Number(nextStart.toFixed(2)),
-        endTime: Number((nextStart + len).toFixed(2)),
+        startTime: placement.startTime,
+        endTime: placement.endTime,
       };
       setZoomSegments((prev) => [...prev, copy]);
       setSelectedSegmentId(copy.id);
+      setSelectedOverlayId(null);
       setKeyboardTarget('zoom');
     },
     [source, editedDuration, zoomSegments, recordUndoCheckpoint]
@@ -1224,22 +1578,446 @@ export default function App() {
       if (!source) return;
       const target = overlaySegments.find((s) => s.id === id);
       if (!target) return;
-      const len = target.endTime - target.startTime;
-      const nextStart = Math.min(editedDuration - len, target.endTime + 0.3);
-      if (nextStart <= target.startTime) return;
+      const placement = findAdjacentDuplicateRange(target.startTime, target.endTime, editedDuration);
+      if (!placement) return;
 
       recordUndoCheckpoint();
       const copy: OverlayEffectSegment = {
         ...target,
         id: `${target.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        startTime: Number(nextStart.toFixed(2)),
-        endTime: Number((nextStart + len).toFixed(2)),
+        startTime: placement.startTime,
+        endTime: placement.endTime,
       };
       setOverlaySegments((prev) => [...prev, copy]);
       setSelectedOverlayId(copy.id);
+      setSelectedSegmentId(null);
+      setSelectedCalloutId(null);
+      setSelectedTransition(null);
       setKeyboardTarget('overlay');
     },
     [source, editedDuration, overlaySegments, recordUndoCheckpoint]
+  );
+
+  // Callout Layers CRUD (Text / Arrow / Highlight Box)
+  const handleAddCalloutAtPlayhead = useCallback(
+    (kind: CalloutKind) => {
+      if (!source) return;
+      recordUndoCheckpoint();
+      const { startTime, endTime } = createCenteredTimeRange(
+        currentTime,
+        editedDuration,
+        Math.min(3.0, editedDuration * 0.45),
+        0.8
+      );
+
+      const newLayer: CalloutLayer =
+        kind === 'text'
+          ? {
+              id: `callout-text-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'text',
+              startTime,
+              endTime,
+              transitionDuration: 0.25,
+              x: 0.5,
+              y: 0.24,
+              width: 0.28,
+              height: 0.1,
+              text: lang === 'ar' ? 'نقطة مهمة هنا' : 'Key Step Here',
+              fontSize: 34,
+              color: '#FFFFFF',
+              bgColor: '#4F6EF7',
+              bgOpacity: 0.92,
+              borderRadius: 16,
+            }
+          : kind === 'arrow'
+          ? {
+              id: `callout-arrow-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'arrow',
+              startTime,
+              endTime,
+              transitionDuration: 0.22,
+              x: 0.34,
+              y: 0.32,
+              targetX: 0.54,
+              targetY: 0.52,
+              width: 0.2,
+              height: 0.2,
+              text: '',
+              fontSize: 26,
+              color: '#F43F5E',
+              bgColor: '#0F172A',
+              bgOpacity: 0.9,
+              strokeWidth: 7,
+              borderRadius: 12,
+            }
+          : {
+              id: `callout-box-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'box',
+              startTime,
+              endTime,
+              transitionDuration: 0.22,
+              x: 0.5,
+              y: 0.5,
+              width: 0.32,
+              height: 0.22,
+              text: '',
+              fontSize: 26,
+              color: '#F59E0B',
+              bgColor: '#F59E0B',
+              bgOpacity: 0.16,
+              strokeWidth: 5,
+              borderRadius: 16,
+            };
+
+      setCalloutLayers((prev) => [...prev, newLayer]);
+      setSelectedCalloutId(newLayer.id);
+      setSelectedOverlayId(null);
+      setSelectedSegmentId(null);
+      setSelectedMediaOverlayId(null);
+      setSelectedTransition(null);
+      setKeyboardTarget('callout');
+      setIsPickingFocus(false);
+      setActiveTab('effects');
+    },
+    [source, currentTime, editedDuration, lang, recordUndoCheckpoint]
+  );
+
+  const handleUpdateCallout = useCallback(
+    (id: string, patch: Partial<CalloutLayer>) => {
+      recordUndoCheckpoint(450);
+      setCalloutLayers((prev) =>
+        prev.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer))
+      );
+    },
+    [recordUndoCheckpoint]
+  );
+
+  const handleDeleteCallout = useCallback(
+    (id: string) => {
+      recordUndoCheckpoint();
+      setCalloutLayers((prev) => prev.filter((l) => l.id !== id));
+      if (selectedCalloutId === id) {
+        setSelectedCalloutId(null);
+        setKeyboardTarget((curr) => (curr === 'callout' ? null : curr));
+      }
+    },
+    [selectedCalloutId, recordUndoCheckpoint]
+  );
+
+  const handleDuplicateCallout = useCallback(
+    (id: string) => {
+      if (!source) return;
+      const target = calloutLayers.find((l) => l.id === id);
+      if (!target) return;
+      const placement = findAdjacentDuplicateRange(target.startTime, target.endTime, editedDuration);
+      if (!placement) return;
+
+      recordUndoCheckpoint();
+      const copy: CalloutLayer = {
+        ...target,
+        id: `callout-${target.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        startTime: placement.startTime,
+        endTime: placement.endTime,
+      };
+      setCalloutLayers((prev) => [...prev, copy]);
+      setSelectedCalloutId(copy.id);
+      setSelectedOverlayId(null);
+      setSelectedSegmentId(null);
+      setSelectedMediaOverlayId(null);
+      setKeyboardTarget('callout');
+    },
+    [source, editedDuration, calloutLayers, recordUndoCheckpoint]
+  );
+
+  // Audio Controls & BGM
+  const handleUpdateAudio = useCallback(
+    (patch: Partial<AudioConfig>) => {
+      recordUndoCheckpoint(450);
+      setAudioConfig((prev) => ({ ...prev, ...patch }));
+    },
+    [recordUndoCheckpoint]
+  );
+
+  const handleUploadBgm = useCallback(
+    (file: File) => {
+      recordUndoCheckpoint();
+      const url = URL.createObjectURL(file);
+      setAudioConfig((prev) => {
+        if (prev.bgmUrl && prev.bgmUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(prev.bgmUrl);
+        }
+        return {
+          ...prev,
+          bgmUrl: url,
+          bgmName: file.name,
+        };
+      });
+      setActiveTab('audio');
+    },
+    [recordUndoCheckpoint]
+  );
+
+  const handleRemoveBgm = useCallback(() => {
+    recordUndoCheckpoint();
+    setAudioConfig((prev) => {
+      if (prev.bgmUrl && prev.bgmUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(prev.bgmUrl);
+      }
+      return {
+        ...prev,
+        bgmUrl: null,
+        bgmName: null,
+        bgmReplaceOriginal: false,
+      };
+    });
+  }, [recordUndoCheckpoint]);
+
+  // Zoomix Cut & Edge Transition Update
+  const handleUpdateClipTransition = useCallback(
+    (clipId: string, edge: 'in' | 'out', config: ZoomTransitionConfig) => {
+      recordUndoCheckpoint(200);
+      setClipSegments((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c;
+          return edge === 'out'
+            ? { ...c, transitionOut: config }
+            : { ...c, transitionIn: config };
+        })
+      );
+    },
+    [recordUndoCheckpoint]
+  );
+
+  // Media Overlay Layer CRUD (Webcam / Image / Video)
+  const handleAddWebcamOverlay = useCallback(async () => {
+    const existingLive = mediaOverlays.find((l) => l.kind === 'webcam' && !l.url);
+    await mediaOverlayMgr.startWebcam(existingLive?.deviceId);
+    if (source) {
+      recordUndoCheckpoint();
+      setActiveTab('overlay');
+      setKeyboardTarget('media');
+    }
+    if (existingLive) {
+      setMediaOverlays((prev) =>
+        prev.map((l) => (l.id === existingLive.id ? { ...l, visible: true } : l))
+      );
+      setSelectedMediaOverlayId(existingLive.id);
+      return;
+    }
+
+    const newLayer: MediaOverlayLayer = {
+      id: `media-cam-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'webcam',
+      name: t.mediaOverlayWebcamTag,
+      url: null,
+      visible: true,
+      shape: 'circle',
+      x: 0.86,
+      y: 0.80,
+      size: 0.24,
+      rectAspect: 0.625,
+      borderRadius: 20,
+      borderWidth: 4,
+      borderColor: '#FFFFFF',
+      shadowIntensity: 0.55,
+      opacity: 1,
+      mirror: true,
+      muted: true,
+      loop: true,
+      alwaysVisible: true,
+    };
+    setMediaOverlays((prev) => [...prev, newLayer]);
+    setSelectedMediaOverlayId(newLayer.id);
+  }, [mediaOverlays, mediaOverlayMgr, source, recordUndoCheckpoint, t.mediaOverlayWebcamTag]);
+
+  const handleStopWebcamOverlay = useCallback(() => {
+    mediaOverlayMgr.stopWebcam();
+    setMediaOverlays((prev) =>
+      prev.map((l) => (l.kind === 'webcam' && !l.url ? { ...l, visible: false } : l))
+    );
+  }, [mediaOverlayMgr]);
+
+  const handleSwitchCamera = useCallback(
+    async (deviceId: string) => {
+      await mediaOverlayMgr.startWebcam(deviceId);
+      setMediaOverlays((prev) =>
+        prev.map((l) => (l.kind === 'webcam' && !l.url ? { ...l, deviceId } : l))
+      );
+    },
+    [mediaOverlayMgr]
+  );
+
+  const handleUploadMediaOverlayImage = useCallback(
+    (file: File) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const aspect =
+          img.naturalWidth > 0
+            ? Math.max(0.32, Math.min(1.8, img.naturalHeight / img.naturalWidth))
+            : 0.75;
+        if (source) {
+          recordUndoCheckpoint();
+          setActiveTab('overlay');
+          setKeyboardTarget('media');
+        }
+        const newLayer: MediaOverlayLayer = {
+          id: `media-img-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'image',
+          name: file.name.replace(/\.[^/.]+$/, '') || t.mediaOverlayImageTag,
+          url,
+          visible: true,
+          shape: 'rectangle',
+          x: 0.86,
+          y: 0.16,
+          size: 0.18,
+          rectAspect: Number(aspect.toFixed(3)),
+          borderRadius: 16,
+          borderWidth: 0,
+          borderColor: '#FFFFFF',
+          shadowIntensity: 0.35,
+          opacity: 1,
+          mirror: false,
+          alwaysVisible: true,
+        };
+        setMediaOverlays((prev) => [...prev, newLayer]);
+        setSelectedMediaOverlayId(newLayer.id);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    },
+    [source, recordUndoCheckpoint, t.mediaOverlayImageTag]
+  );
+
+  const handleUploadMediaOverlayVideo = useCallback(
+    async (file: File) => {
+      const url = URL.createObjectURL(file);
+      try {
+        const meta = await probeVideoMetadata(url, 5);
+        const aspect =
+          meta.width > 0
+            ? Math.max(0.32, Math.min(1.8, meta.height / meta.width))
+            : 0.625;
+        if (source) {
+          recordUndoCheckpoint();
+          setActiveTab('overlay');
+          setKeyboardTarget('media');
+        }
+        const newLayer: MediaOverlayLayer = {
+          id: `media-vid-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'video',
+          name: file.name.replace(/\.[^/.]+$/, '') || t.mediaOverlayVideoTag,
+          url,
+          visible: true,
+          shape: 'rectangle',
+          x: 0.85,
+          y: 0.80,
+          size: 0.26,
+          rectAspect: Number(aspect.toFixed(3)),
+          borderRadius: 18,
+          borderWidth: 3,
+          borderColor: '#FFFFFF',
+          shadowIntensity: 0.55,
+          opacity: 1,
+          mirror: false,
+          muted: true,
+          loop: true,
+          alwaysVisible: true,
+        };
+        setMediaOverlays((prev) => [...prev, newLayer]);
+        setSelectedMediaOverlayId(newLayer.id);
+      } catch {
+        URL.revokeObjectURL(url);
+        pushNotice('error', t.fileDecodeError);
+      }
+    },
+    [source, recordUndoCheckpoint, pushNotice, t.mediaOverlayVideoTag, t.fileDecodeError]
+  );
+
+  const handleUpdateMediaOverlay = useCallback(
+    (id: string, patch: Partial<MediaOverlayLayer>) => {
+      if (source) recordUndoCheckpoint(450);
+      setMediaOverlays((prev) =>
+        prev.map((l) => (l.id === id ? { ...l, ...patch } : l))
+      );
+    },
+    [source, recordUndoCheckpoint]
+  );
+
+  const handleDeleteMediaOverlay = useCallback(
+    (id: string) => {
+      if (source) recordUndoCheckpoint();
+      setMediaOverlays((prev) => {
+        const remaining = prev.filter((l) => l.id !== id);
+        const hasAnyLiveWebcam = remaining.some((l) => l.kind === 'webcam' && !l.url);
+        if (!hasAnyLiveWebcam && mediaOverlayMgr.webcamStatus === 'active') {
+          mediaOverlayMgr.stopWebcam();
+        }
+        return remaining;
+      });
+      if (selectedMediaOverlayId === id) {
+        setSelectedMediaOverlayId(null);
+        setKeyboardTarget((curr) => (curr === 'media' ? null : curr));
+      }
+    },
+    [source, recordUndoCheckpoint, selectedMediaOverlayId, mediaOverlayMgr]
+  );
+
+  const handleSplitMediaOverlay = useCallback(
+    (id: string) => {
+      if (!source) return;
+      const target = mediaOverlays.find((l) => l.id === id);
+      if (!target) return;
+      const totalDur = getEditedDuration(clipSegments, source.duration);
+      const splitPair = splitMediaOverlayAtTime(target, currentTime, totalDur);
+      if (!splitPair) return;
+
+      recordUndoCheckpoint();
+      const [left, right] = splitPair;
+      setMediaOverlays((prev) => prev.flatMap((l) => (l.id === id ? [left, right] : [l])));
+      setSelectedMediaOverlayId(right.id);
+      setSelectedSegmentId(null);
+      setSelectedOverlayId(null);
+      setKeyboardTarget('media');
+      setIsPickingFocus(false);
+      setActiveTab('overlay');
+    },
+    [source, mediaOverlays, clipSegments, currentTime, recordUndoCheckpoint]
+  );
+
+  const handleDuplicateMediaOverlay = useCallback(
+    (id: string) => {
+      if (!source) return;
+      const target = mediaOverlays.find((l) => l.id === id);
+      if (!target) return;
+      const totalDur = getEditedDuration(clipSegments, source.duration);
+      const bounds = getMediaOverlayTimeBounds(target, totalDur);
+      const isFullLength = bounds.endTime - bounds.startTime >= totalDur - 0.15;
+      const placement = !isFullLength
+        ? findAdjacentDuplicateRange(bounds.startTime, bounds.endTime, totalDur)
+        : null;
+
+      recordUndoCheckpoint();
+      const copy: MediaOverlayLayer = {
+        ...target,
+        id: `${target.kind}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        alwaysVisible: placement ? false : target.alwaysVisible,
+        startTime: placement ? placement.startTime : target.alwaysVisible === false ? bounds.startTime : undefined,
+        endTime: placement ? placement.endTime : target.alwaysVisible === false ? bounds.endTime : undefined,
+        x: placement ? target.x : Math.min(0.88, target.x + 0.04),
+        y: placement ? target.y : Math.min(0.88, target.y + 0.04),
+      };
+      setMediaOverlays((prev) => [...prev, copy]);
+      setSelectedMediaOverlayId(copy.id);
+      setSelectedSegmentId(null);
+      setSelectedOverlayId(null);
+      setKeyboardTarget('media');
+      setIsPickingFocus(false);
+      setActiveTab('overlay');
+    },
+    [source, mediaOverlays, clipSegments, recordUndoCheckpoint]
   );
 
   // Clip Split / Trim / Delete
@@ -1265,19 +2043,33 @@ export default function App() {
         nextSourceBoundary,
         source.duration,
         zoomSegments,
-        overlaySegments
+        overlaySegments,
+        mediaOverlays,
+        calloutLayers
       );
       if (!res) return;
       recordUndoCheckpoint(450);
       setClipSegments(res.clips);
       setZoomSegments(res.zoomSegments);
       setOverlaySegments(res.overlaySegments);
+      setMediaOverlays(res.mediaOverlays);
+      setCalloutLayers(res.calloutLayers);
       const nextDur = getEditedDuration(res.clips, source.duration);
       if (currentTime > nextDur) {
         handleSeek(nextDur);
       }
     },
-    [source, clipSegments, zoomSegments, overlaySegments, currentTime, recordUndoCheckpoint, handleSeek]
+    [
+      source,
+      clipSegments,
+      zoomSegments,
+      overlaySegments,
+      mediaOverlays,
+      calloutLayers,
+      currentTime,
+      recordUndoCheckpoint,
+      handleSeek,
+    ]
   );
 
   const handleDeleteClip = useCallback(
@@ -1287,7 +2079,9 @@ export default function App() {
         clipSegments,
         clipId,
         zoomSegments,
-        overlaySegments
+        overlaySegments,
+        mediaOverlays,
+        calloutLayers
       );
       if (!res) return;
       recordUndoCheckpoint();
@@ -1295,12 +2089,21 @@ export default function App() {
       setClipSegments(res.clips);
       setZoomSegments(res.zoomSegments);
       setOverlaySegments(res.overlaySegments);
+      setMediaOverlays(res.mediaOverlays);
+      setCalloutLayers(res.calloutLayers);
       setSelectedClipId(res.clips[0]?.id || null);
+      setSelectedTransition(null);
       if (selectedSegmentId && !res.zoomSegments.some((z) => z.id === selectedSegmentId)) {
         setSelectedSegmentId(null);
       }
       if (selectedOverlayId && !res.overlaySegments.some((o) => o.id === selectedOverlayId)) {
         setSelectedOverlayId(null);
+      }
+      if (selectedCalloutId && !res.calloutLayers.some((c) => c.id === selectedCalloutId)) {
+        setSelectedCalloutId(null);
+      }
+      if (selectedMediaOverlayId && !res.mediaOverlays.some((m) => m.id === selectedMediaOverlayId)) {
+        setSelectedMediaOverlayId(null);
       }
       handleSeek(res.newPlayhead);
     },
@@ -1309,17 +2112,30 @@ export default function App() {
       clipSegments,
       zoomSegments,
       overlaySegments,
+      mediaOverlays,
+      calloutLayers,
       selectedSegmentId,
       selectedOverlayId,
+      selectedCalloutId,
+      selectedMediaOverlayId,
       recordUndoCheckpoint,
       handleSeek,
     ]
   );
 
-  // Keyboard Shortcuts: Spacebar Play/Pause, Delete/Backspace selected item, Ctrl+S / Ctrl+Z / Ctrl+Y
+  // Customizable Keyboard Shortcuts, Frame Stepping, Fullscreen & Undo/Redo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!source || showExportModal || showSourceModal || showLicenseModal || showSaveModal) return;
+      if (
+        !source ||
+        showExportModal ||
+        showSourceModal ||
+        showLicenseModal ||
+        showSaveModal ||
+        showShortcutsModal
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       const isTextField =
@@ -1349,9 +2165,24 @@ export default function App() {
       }
 
       if (!isTextField && (e.code === 'Delete' || e.code === 'Backspace')) {
+        if (keyboardTarget === 'callout' && selectedCalloutId) {
+          e.preventDefault();
+          handleDeleteCallout(selectedCalloutId);
+          return;
+        }
+        if (keyboardTarget === 'media' && selectedMediaOverlayId) {
+          e.preventDefault();
+          handleDeleteMediaOverlay(selectedMediaOverlayId);
+          return;
+        }
         if (keyboardTarget === 'clip' && selectedClipId && clipSegments.length > 1) {
           e.preventDefault();
           handleDeleteClip(selectedClipId);
+          return;
+        }
+        if (selectedCalloutId) {
+          e.preventDefault();
+          handleDeleteCallout(selectedCalloutId);
           return;
         }
         if (selectedOverlayId) {
@@ -1364,6 +2195,11 @@ export default function App() {
           handleDeleteSegment(selectedSegmentId);
           return;
         }
+        if (selectedMediaOverlayId) {
+          e.preventDefault();
+          handleDeleteMediaOverlay(selectedMediaOverlayId);
+          return;
+        }
         if (selectedClipId && clipSegments.length > 1) {
           e.preventDefault();
           handleDeleteClip(selectedClipId);
@@ -1372,14 +2208,41 @@ export default function App() {
       }
 
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (e.code === 'Escape' && isPickingFocus) {
+      if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') && isPickingFocus) {
         e.preventDefault();
+        e.stopPropagation();
+        if (target?.tagName === 'BUTTON') {
+          target.blur();
+        }
         setIsPickingFocus(false);
         return;
       }
-      if (e.code === 'Space') {
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.code === shortcuts.playPause) {
         e.preventDefault();
         handleTogglePlay();
+      } else if (e.code === shortcuts.splitClip) {
+        e.preventDefault();
+        handleSplitAtPlayhead();
+      } else if (e.code === shortcuts.addZoom) {
+        e.preventDefault();
+        handleAddZoomAtPlayhead();
+      } else if (e.code === shortcuts.prevFrame) {
+        e.preventDefault();
+        setIsPlaying(false);
+        handleSeek(Math.max(0, currentTimeRef.current - 1 / 30));
+      } else if (e.code === shortcuts.nextFrame) {
+        e.preventDefault();
+        setIsPlaying(false);
+        handleSeek(Math.min(editedDuration, currentTimeRef.current + 1 / 30));
+      } else if (e.code === shortcuts.toggleMute) {
+        e.preventDefault();
+        setIsMuted((m) => !m);
+      } else if (e.code === shortcuts.toggleFullscreen) {
+        e.preventDefault();
+        fullscreenToggleRef.current?.();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1390,15 +2253,25 @@ export default function App() {
     showSourceModal,
     showLicenseModal,
     showSaveModal,
+    showShortcutsModal,
     isPickingFocus,
     keyboardTarget,
+    shortcuts,
+    editedDuration,
+    selectedCalloutId,
+    selectedMediaOverlayId,
     selectedOverlayId,
     selectedSegmentId,
     selectedClipId,
     clipSegments.length,
     handleTogglePlay,
+    handleSeek,
+    handleSplitAtPlayhead,
+    handleAddZoomAtPlayhead,
     handleUndo,
     handleRedo,
+    handleDeleteCallout,
+    handleDeleteMediaOverlay,
     handleDeleteOverlay,
     handleDeleteSegment,
     handleDeleteClip,
@@ -1414,9 +2287,15 @@ export default function App() {
 
   const selectedSegment = zoomSegments.find((s) => s.id === selectedSegmentId) || null;
   const selectedOverlay = overlaySegments.find((o) => o.id === selectedOverlayId) || null;
+  const selectedCallout = calloutLayers.find((c) => c.id === selectedCalloutId) || null;
+  const selectedMediaOverlay =
+    mediaOverlays.find((m) => m.id === selectedMediaOverlayId) || null;
 
   return (
-    <div className="min-h-screen h-screen flex flex-col bg-[#0B0D12] text-[#F1F3F8] overflow-hidden">
+    <div className="min-h-screen h-screen flex flex-col bg-[#EFECE6] text-[#1A1C20] dark:bg-[#0B0D12] dark:text-[#F1F3F8] overflow-hidden transition-colors duration-150">
+      {/* Hidden background music audio element */}
+      <audio ref={bgmAudioRef} preload="auto" className="hidden" />
+
       {/* Hidden video element for uploaded/recorded playback */}
       <video
         ref={videoRef}
@@ -1450,8 +2329,10 @@ export default function App() {
       <TopBar
         t={t}
         lang={lang}
+        theme={theme}
         hasSource={Boolean(source)}
         isPro={isPro}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
         onOpenSource={() => setShowSourceModal(true)}
         onOpenSaveProject={() => setShowSaveModal(true)}
@@ -1466,7 +2347,7 @@ export default function App() {
 
       {/* Diagnostic / Compatibility Notices */}
       {notifications.length > 0 && (
-        <div className="bg-[#141822] border-b border-[#252B3B] px-5 py-2 space-y-1.5 shrink-0">
+        <div className="bg-[#F7F5F0] border-b border-[#DDD8CE] dark:bg-[#141822] dark:border-[#252B3B] px-5 py-2 space-y-1.5 shrink-0">
           {notifications.map((n) => (
             <div
               key={n.id}
@@ -1475,10 +2356,10 @@ export default function App() {
               <div
                 className={`flex items-center gap-2 ${
                   n.tone === 'success'
-                    ? 'text-[#4ADE80]'
+                    ? 'text-[#15803D] dark:text-[#4ADE80]'
                     : n.tone === 'error'
-                    ? 'text-[#FCA5A5]'
-                    : 'text-[#FCD34D]'
+                    ? 'text-[#B91C1C] dark:text-[#FCA5A5]'
+                    : 'text-[#B45309] dark:text-[#FCD34D]'
                 }`}
               >
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -1487,7 +2368,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => dismissNotice(n.id)}
-                className="text-[#98A2B8] hover:text-white p-1 cursor-pointer"
+                className="text-[#5F6570] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-white p-1 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1498,7 +2379,7 @@ export default function App() {
 
       {/* Main Studio Workspace */}
       {!source ? (
-        <main className="flex-1 overflow-y-auto p-4 md:p-8">
+        <main className="flex-1 overflow-y-auto px-4 py-3 md:px-6 md:py-4">
           <SourceHub
             t={t}
             lang={lang}
@@ -1513,6 +2394,21 @@ export default function App() {
             activeProjectId={activeProjectId}
             cursor={cursor}
             onUpdateCursor={(patch) => setCursor((prev) => ({ ...prev, ...patch }))}
+            mediaOverlays={mediaOverlays}
+            selectedMediaOverlayId={selectedMediaOverlayId}
+            webcamStream={mediaOverlayMgr.webcamStream}
+            webcamStatus={mediaOverlayMgr.webcamStatus}
+            webcamError={mediaOverlayMgr.webcamError}
+            cameraDevices={mediaOverlayMgr.cameraDevices}
+            activeDeviceId={mediaOverlayMgr.activeDeviceId}
+            onSelectMediaOverlay={setSelectedMediaOverlayId}
+            onAddWebcamOverlay={handleAddWebcamOverlay}
+            onStopWebcamOverlay={handleStopWebcamOverlay}
+            onSwitchCamera={handleSwitchCamera}
+            onUploadMediaOverlayImage={handleUploadMediaOverlayImage}
+            onUploadMediaOverlayVideo={handleUploadMediaOverlayVideo}
+            onUpdateMediaOverlay={handleUpdateMediaOverlay}
+            onDeleteMediaOverlay={handleDeleteMediaOverlay}
             onStartRecording={handleStartRecording}
             onStopRecording={recorder.stopRecording}
             onPauseToggle={recorder.togglePause}
@@ -1531,23 +2427,33 @@ export default function App() {
             <PreviewStage
               t={t}
               source={source}
+              clipSegments={clipSegments}
               editedDuration={editedDuration}
               currentTime={currentTime}
               sourceTime={currentSourceTime}
               isPlaying={isPlaying}
               playbackRate={playbackRate}
               isMuted={isMuted}
+              hasAnyAudio={Boolean(source.hasAudio || audioConfig.bgmUrl)}
               zoomSegments={zoomSegments}
               selectedSegment={selectedSegment}
               overlaySegments={overlaySegments}
               selectedOverlay={selectedOverlay}
+              calloutLayers={calloutLayers}
+              selectedCallout={selectedCallout}
               background={background}
               frame={frame}
               cursor={cursor}
               bgImageElement={bgImageElement}
+              mediaOverlays={mediaOverlays}
+              selectedMediaOverlayId={selectedMediaOverlayId}
+              mediaOverlayDrawables={mediaOverlayMgr.drawables}
+              hasLiveMediaOverlay={mediaOverlayMgr.hasLiveMediaOverlay}
+              mediaVersion={mediaOverlayMgr.mediaVersion}
               isPickingFocus={isPickingFocus}
               videoFrameVersion={videoFrameVersion}
               videoRef={videoRef}
+              fullscreenToggleRef={fullscreenToggleRef}
               onTogglePlay={handleTogglePlay}
               onSeek={handleSeek}
               onChangePlaybackRate={setPlaybackRate}
@@ -1568,6 +2474,9 @@ export default function App() {
                 setSelectedOverlayId(id);
                 if (id) {
                   setSelectedSegmentId(null);
+                  setSelectedCalloutId(null);
+                  setSelectedMediaOverlayId(null);
+                  setSelectedTransition(null);
                   setKeyboardTarget('overlay');
                   setIsPickingFocus(false);
                   setActiveTab('effects');
@@ -1575,6 +2484,36 @@ export default function App() {
               }}
               onUpdateOverlay={handleUpdateOverlay}
               onDeleteOverlay={handleDeleteOverlay}
+              onSelectCallout={(id) => {
+                setSelectedCalloutId(id);
+                if (id) {
+                  setSelectedSegmentId(null);
+                  setSelectedOverlayId(null);
+                  setSelectedMediaOverlayId(null);
+                  setSelectedTransition(null);
+                  setKeyboardTarget('callout');
+                  setIsPickingFocus(false);
+                  setActiveTab('effects');
+                }
+              }}
+              onUpdateCallout={handleUpdateCallout}
+              onDeleteCallout={handleDeleteCallout}
+              onSelectMediaOverlay={(id) => {
+                setSelectedMediaOverlayId(id);
+                if (id) {
+                  setSelectedSegmentId(null);
+                  setSelectedOverlayId(null);
+                  setSelectedCalloutId(null);
+                  setSelectedTransition(null);
+                  setKeyboardTarget('media');
+                  setIsPickingFocus(false);
+                  setActiveTab('overlay');
+                }
+              }}
+              onUpdateMediaOverlay={handleUpdateMediaOverlay}
+              onDeleteMediaOverlay={handleDeleteMediaOverlay}
+              onClearSelection={handleClearStageSelection}
+              onOpenShortcuts={() => setShowShortcutsModal(true)}
             />
 
             <TimelineEditor
@@ -1584,10 +2523,16 @@ export default function App() {
               currentTime={currentTime}
               clipSegments={clipSegments}
               selectedClipId={selectedClipId}
+              selectedTransition={selectedTransition}
               zoomSegments={zoomSegments}
               selectedSegmentId={selectedSegmentId}
               overlaySegments={overlaySegments}
               selectedOverlayId={selectedOverlayId}
+              calloutLayers={calloutLayers}
+              selectedCalloutId={selectedCalloutId}
+              mediaOverlays={mediaOverlays}
+              selectedMediaOverlayId={selectedMediaOverlayId}
+              keyboardTarget={keyboardTarget}
               canSplitAtPlayhead={canSplitAtPlayhead}
               canUndo={pastHistory.length > 0}
               canRedo={futureHistory.length > 0}
@@ -1601,6 +2546,17 @@ export default function App() {
                   setKeyboardTarget('clip');
                 }
               }}
+              onSelectTransition={(slot) => {
+                setSelectedTransition(slot);
+                if (slot) {
+                  setSelectedSegmentId(null);
+                  setSelectedOverlayId(null);
+                  setSelectedCalloutId(null);
+                  setSelectedMediaOverlayId(null);
+                  setIsPickingFocus(false);
+                  setActiveTab('zoom');
+                }
+              }}
               onSplitAtPlayhead={handleSplitAtPlayhead}
               onTrimClip={handleTrimClip}
               onDeleteClip={handleDeleteClip}
@@ -1608,12 +2564,16 @@ export default function App() {
                 setSelectedSegmentId(id);
                 if (id) {
                   setSelectedOverlayId(null);
+                  setSelectedCalloutId(null);
+                  setSelectedMediaOverlayId(null);
+                  setSelectedTransition(null);
                   setKeyboardTarget('zoom');
                   setActiveTab('zoom');
                 }
               }}
               onUpdateSegment={handleUpdateSegment}
               onAddZoom={handleAddZoomAtPlayhead}
+              onDuplicateSegment={handleDuplicateSegment}
               onDeleteSegment={handleDeleteSegment}
               onAddSpotlight={handleAddSpotlightAtPlayhead}
               onAddBlur={handleAddBlurAtPlayhead}
@@ -1621,13 +2581,50 @@ export default function App() {
                 setSelectedOverlayId(id);
                 if (id) {
                   setSelectedSegmentId(null);
+                  setSelectedCalloutId(null);
+                  setSelectedMediaOverlayId(null);
+                  setSelectedTransition(null);
                   setKeyboardTarget('overlay');
                   setIsPickingFocus(false);
                   setActiveTab('effects');
                 }
               }}
               onUpdateOverlay={handleUpdateOverlay}
+              onDuplicateOverlay={handleDuplicateOverlay}
               onDeleteOverlay={handleDeleteOverlay}
+              onAddCallout={handleAddCalloutAtPlayhead}
+              onSelectCallout={(id) => {
+                setSelectedCalloutId(id);
+                if (id) {
+                  setSelectedSegmentId(null);
+                  setSelectedOverlayId(null);
+                  setSelectedMediaOverlayId(null);
+                  setSelectedTransition(null);
+                  setKeyboardTarget('callout');
+                  setIsPickingFocus(false);
+                  setActiveTab('effects');
+                }
+              }}
+              onUpdateCallout={handleUpdateCallout}
+              onDuplicateCallout={handleDuplicateCallout}
+              onDeleteCallout={handleDeleteCallout}
+              onSelectMediaOverlay={(id) => {
+                setSelectedMediaOverlayId(id);
+                if (id) {
+                  setSelectedSegmentId(null);
+                  setSelectedOverlayId(null);
+                  setSelectedCalloutId(null);
+                  setSelectedTransition(null);
+                  setKeyboardTarget('media');
+                  setIsPickingFocus(false);
+                  setActiveTab('overlay');
+                }
+              }}
+              onUpdateMediaOverlay={handleUpdateMediaOverlay}
+              onSplitMediaOverlay={handleSplitMediaOverlay}
+              onDuplicateMediaOverlay={handleDuplicateMediaOverlay}
+              onDeleteMediaOverlay={handleDeleteMediaOverlay}
+              onOpenMediaOverlaysTab={() => setActiveTab('overlay')}
             />
           </div>
 
@@ -1641,6 +2638,10 @@ export default function App() {
             currentTime={currentTime}
             sourceWidth={source.width}
             sourceHeight={source.height}
+            clipSegments={clipSegments}
+            selectedTransition={selectedTransition}
+            onSelectTransition={setSelectedTransition}
+            onUpdateTransition={handleUpdateClipTransition}
             selectedSegment={selectedSegment}
             zoomSegmentsCount={zoomSegments.length}
             isPickingFocus={isPickingFocus}
@@ -1652,10 +2653,22 @@ export default function App() {
             onDuplicateSegment={handleDuplicateSegment}
             onDeleteSegment={handleDeleteSegment}
             onAddZoom={handleAddZoomAtPlayhead}
-            onApplyWhooshToAll={(whooshSound: WhooshSoundType, whooshVolume: number) => {
+            onApplyWhooshToAll={(
+              whooshSound: WhooshSoundType,
+              whooshVolume: number,
+              whooshCustomUrl?: string | null,
+              whooshCustomName?: string | null
+            ) => {
               recordUndoCheckpoint();
               setZoomSegments((prev) =>
-                prev.map((seg) => ({ ...seg, whooshSound, whooshVolume }))
+                prev.map((seg) => ({
+                  ...seg,
+                  whooshSound,
+                  whooshVolume,
+                  ...(whooshSound === 'custom'
+                    ? { whooshCustomUrl, whooshCustomName }
+                    : {}),
+                }))
               );
             }}
             frame={frame}
@@ -1681,13 +2694,49 @@ export default function App() {
             onDeleteOverlay={handleDeleteOverlay}
             onAddSpotlight={handleAddSpotlightAtPlayhead}
             onAddBlur={handleAddBlurAtPlayhead}
+            selectedCallout={selectedCallout}
+            onAddCallout={handleAddCalloutAtPlayhead}
+            onUpdateCallout={handleUpdateCallout}
+            onDuplicateCallout={handleDuplicateCallout}
+            onDeleteCallout={handleDeleteCallout}
+            audioConfig={audioConfig}
+            sourceHasAudio={source.hasAudio}
+            onUpdateAudio={handleUpdateAudio}
+            onUploadBgm={handleUploadBgm}
+            onRemoveBgm={handleRemoveBgm}
+            mediaOverlays={mediaOverlays}
+            selectedMediaOverlay={selectedMediaOverlay}
+            webcamStatus={mediaOverlayMgr.webcamStatus}
+            webcamError={mediaOverlayMgr.webcamError}
+            cameraDevices={mediaOverlayMgr.cameraDevices}
+            activeDeviceId={mediaOverlayMgr.activeDeviceId}
+            onSelectMediaOverlay={(id) => {
+              setSelectedMediaOverlayId(id);
+              if (id) {
+                setSelectedSegmentId(null);
+                setSelectedOverlayId(null);
+                setSelectedCalloutId(null);
+                setSelectedTransition(null);
+                setKeyboardTarget('media');
+                setIsPickingFocus(false);
+              }
+            }}
+            onAddWebcamOverlay={handleAddWebcamOverlay}
+            onStopWebcamOverlay={handleStopWebcamOverlay}
+            onSwitchCamera={handleSwitchCamera}
+            onUploadMediaOverlayImage={handleUploadMediaOverlayImage}
+            onUploadMediaOverlayVideo={handleUploadMediaOverlayVideo}
+            onUpdateMediaOverlay={handleUpdateMediaOverlay}
+            onSplitMediaOverlay={handleSplitMediaOverlay}
+            onDuplicateMediaOverlay={handleDuplicateMediaOverlay}
+            onDeleteMediaOverlay={handleDeleteMediaOverlay}
           />
         </div>
       )}
 
       {/* Replace Source & Saved Projects Modal */}
       {showSourceModal && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 backdrop-blur-xs p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 dark:bg-black/75 backdrop-blur-xs p-3 md:p-5 overflow-y-auto">
           <div className="my-auto w-full">
             <SourceHub
               t={t}
@@ -1704,6 +2753,21 @@ export default function App() {
               activeProjectId={activeProjectId}
               cursor={cursor}
               onUpdateCursor={(patch) => setCursor((prev) => ({ ...prev, ...patch }))}
+              mediaOverlays={mediaOverlays}
+              selectedMediaOverlayId={selectedMediaOverlayId}
+              webcamStream={mediaOverlayMgr.webcamStream}
+              webcamStatus={mediaOverlayMgr.webcamStatus}
+              webcamError={mediaOverlayMgr.webcamError}
+              cameraDevices={mediaOverlayMgr.cameraDevices}
+              activeDeviceId={mediaOverlayMgr.activeDeviceId}
+              onSelectMediaOverlay={setSelectedMediaOverlayId}
+              onAddWebcamOverlay={handleAddWebcamOverlay}
+              onStopWebcamOverlay={handleStopWebcamOverlay}
+              onSwitchCamera={handleSwitchCamera}
+              onUploadMediaOverlayImage={handleUploadMediaOverlayImage}
+              onUploadMediaOverlayVideo={handleUploadMediaOverlayVideo}
+              onUpdateMediaOverlay={handleUpdateMediaOverlay}
+              onDeleteMediaOverlay={handleDeleteMediaOverlay}
               onStartRecording={handleStartRecording}
               onStopRecording={recorder.stopRecording}
               onPauseToggle={recorder.togglePause}
@@ -1731,6 +2795,16 @@ export default function App() {
         />
       )}
 
+      {/* Customizable Keyboard Shortcuts Modal */}
+      {showShortcutsModal && (
+        <ShortcutsModal
+          t={t}
+          shortcuts={shortcuts}
+          onUpdateShortcuts={setShortcuts}
+          onClose={() => setShowShortcutsModal(false)}
+        />
+      )}
+
       {/* Export Modal */}
       {showExportModal && source && (
         <ExportModal
@@ -1752,9 +2826,13 @@ export default function App() {
               clipSegments,
               zoomSegments,
               overlaySegments,
+              calloutLayers,
+              mediaOverlays,
+              liveWebcamVideo: mediaOverlayMgr.webcamVideoElement,
               background,
               frame,
               cursor,
+              audioConfig,
               bgImageElement,
               config,
               isPro,
@@ -1771,7 +2849,7 @@ export default function App() {
         />
       )}
 
-      {/* Offline License Activation Modal */}
+      {/* Hardware-bound License Activation Modal */}
       {showLicenseModal && (
         <LicenseModal
           t={t}
@@ -1785,6 +2863,11 @@ export default function App() {
             setLockedFeatureName(null);
           }}
         />
+      )}
+
+      {/* Hidden Admin Batch Seeder Modal (?admin=licenses) */}
+      {showAdminLicensesModal && (
+        <AdminLicensesModal onClose={() => setShowAdminLicensesModal(false)} />
       )}
 
       <OfflineIndicator lang={lang} />

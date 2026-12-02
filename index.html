@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ar" dir="rtl" class="dark">
+<html lang="ar" dir="rtl">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,6 +16,19 @@
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#0B0D12" />
+    <script>
+      (function () {
+        try {
+          var saved = window.localStorage.getItem('zoomix_studio_theme_v1');
+          var theme = saved === 'light' ? 'light' : 'dark';
+          document.documentElement.classList.toggle('dark', theme === 'dark');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'light' ? '#EFECE6' : '#0B0D12');
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
     <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -26,7 +39,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#0B0D12] text-[#F1F3F8] antialiased selection:bg-[#4F6EF7]/30 selection:text-white">
+  <body class="bg-[#EFECE6] text-[#1A1C20] dark:bg-[#0B0D12] dark:text-[#F1F3F8] antialiased selection:bg-[#4F6EF7]/25 selection:text-[#1A1C20] dark:selection:text-[#F1F3F8]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

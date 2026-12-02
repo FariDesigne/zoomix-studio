@@ -1,14 +1,16 @@
 import React from 'react';
-import { Crown, Download, KeyRound } from 'lucide-react';
+import { Crown, Download, KeyRound, Moon, Sun } from 'lucide-react';
 import { Translations } from '../i18n/translations';
-import { Language } from '../types/studio';
+import { Language, ThemeMode } from '../types/studio';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   t: Translations;
   lang: Language;
+  theme: ThemeMode;
   hasSource: boolean;
   isPro: boolean;
+  onToggleTheme: () => void;
   onToggleLang: () => void;
   onOpenSource: () => void;
   onOpenSaveProject: () => void;
@@ -20,8 +22,10 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   t,
   lang,
+  theme,
   hasSource,
   isPro,
+  onToggleTheme,
   onToggleLang,
   onOpenSource,
   onOpenSaveProject,
@@ -29,8 +33,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenExport,
   onOpenLicense,
 }) => {
+  const isDark = theme === 'dark';
+
   return (
-    <header className="h-14 border-b border-[#222733] bg-[#0E1118] px-5 flex items-center justify-between gap-4 shrink-0">
+    <header className="h-14 border-b border-[#DDD8CE] bg-[#F7F5F0] dark:border-[#222733] dark:bg-[#0E1118] px-5 flex items-center justify-between gap-4 shrink-0 transition-colors duration-150">
       {/* Brand logo + wordmark + Pro badge */}
       <div className="flex items-center gap-2.5 shrink-0">
         <div className="flex items-center gap-2">
@@ -39,7 +45,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             alt={t.brandName}
             className="h-7 w-auto object-contain select-none"
           />
-          <span className="text-base font-bold tracking-tight text-[#F1F3F8] whitespace-nowrap">
+          <span className="text-base font-bold tracking-tight text-[#1A1C20] dark:text-[#F1F3F8] whitespace-nowrap">
             {t.brandName}
           </span>
         </div>
@@ -47,9 +53,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onOpenLicense}
-            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold tracking-wide text-[#FDE68A] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/40 rounded-md transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold tracking-wide text-[#92400E] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#D97706]/35 dark:text-[#FDE68A] dark:border-[#F59E0B]/40 rounded-md transition-colors cursor-pointer"
           >
-            <Crown className="w-3 h-3 text-[#FBBF24]" />
+            <Crown className="w-3 h-3 text-[#B45309] dark:text-[#FBBF24]" />
             <span>{t.proBadge}</span>
           </button>
         )}
@@ -57,32 +63,32 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Editor actions: shown only when a video project is active */}
       {hasSource && (
-        <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-[#98A2B8]">
+        <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-[#4A4F5A] dark:text-[#98A2B8]">
           <button
             type="button"
             onClick={onOpenSource}
-            className="hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
+            className="hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
           >
             {t.navSource}
           </button>
           <button
             type="button"
             onClick={onOpenSaveProject}
-            className="hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
+            className="hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
           >
             {t.navSaveProject}
           </button>
           <button
             type="button"
             onClick={onResetStyle}
-            className="hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
+            className="hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
           >
             {t.navStyle}
           </button>
           <button
             type="button"
             onClick={onToggleLang}
-            className="hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
+            className="hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4F6EF7] rounded-sm"
           >
             {t.langSwitch}
           </button>
@@ -90,16 +96,34 @@ export const TopBar: React.FC<TopBarProps> = ({
       )}
 
       {/* Right actions */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         <PWAInstallButton lang={lang} variant="compact" />
+
+        {/* Sleek Theme Switcher (Soft Daylight <-> Dark) */}
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          title={isDark ? t.switchToLightTheme : t.switchToDarkTheme}
+          aria-label={isDark ? t.switchToLightTheme : t.switchToDarkTheme}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#333740] hover:text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:hover:text-[#F1F3F8] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {isDark ? (
+            <Sun className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" />
+          ) : (
+            <Moon className="w-3.5 h-3.5 text-[#3B5BDB] shrink-0" />
+          )}
+          <span className="hidden sm:inline">
+            {isDark ? t.themeLightLabel : t.themeDarkLabel}
+          </span>
+        </button>
 
         {!isPro && (
           <button
             type="button"
             onClick={onOpenLicense}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#FDE68A] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#92400E] bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#D97706]/35 dark:text-[#FDE68A] dark:border-[#F59E0B]/40 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <KeyRound className="w-3.5 h-3.5 text-[#FBBF24]" />
+            <KeyRound className="w-3.5 h-3.5 text-[#B45309] dark:text-[#FBBF24]" />
             <span>{t.activateFullBtn}</span>
           </button>
         )}
@@ -109,14 +133,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onOpenSource}
-              className="md:hidden text-xs font-medium text-[#98A2B8] hover:text-[#F1F3F8] whitespace-nowrap shrink-0 px-2 py-1 cursor-pointer"
+              className="md:hidden text-xs font-medium text-[#4A4F5A] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] whitespace-nowrap shrink-0 px-2 py-1 cursor-pointer"
             >
               {t.navSource}
             </button>
             <button
               type="button"
               onClick={onToggleLang}
-              className="md:hidden text-xs font-medium text-[#98A2B8] hover:text-[#F1F3F8] whitespace-nowrap shrink-0 px-2 py-1 cursor-pointer"
+              className="md:hidden text-xs font-medium text-[#4A4F5A] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] whitespace-nowrap shrink-0 px-2 py-1 cursor-pointer"
             >
               {t.langSwitch}
             </button>
@@ -133,7 +157,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onToggleLang}
-            className="text-xs font-medium text-[#98A2B8] hover:text-[#F1F3F8] bg-[#161B26] hover:bg-[#1E2534] border border-[#252B3B] rounded-lg transition-colors whitespace-nowrap shrink-0 px-3 py-1.5 cursor-pointer"
+            className="text-xs font-medium text-[#4A4F5A] hover:text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors whitespace-nowrap shrink-0 px-3 py-1.5 cursor-pointer"
           >
             {t.langSwitch}
           </button>

@@ -1,10 +1,13 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+*service-account*.json
 src-tauri/target/
+desktop/node_modules/
 desktop/dist-exe/

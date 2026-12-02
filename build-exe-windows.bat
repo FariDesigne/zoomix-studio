@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title Build Kadr Studio (.exe)
+title Build Zoomix Studio (.exe)
 
 where node >nul 2>nul
 if errorlevel 1 (

@@ -13,7 +13,7 @@ if [ ! -d "node_modules" ]; then
 fi
 
 URL="http://localhost:3000"
-echo "Starting Kadr Studio at $URL ..."
+echo "Starting Zoomix Studio at $URL ..."
 
 (
   for i in $(seq 1 60); do

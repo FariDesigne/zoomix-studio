@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "License": {
+      "title": "License",
+      "description": "Single-device software license key record for Zoomix Studio Pro activation.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Normalized Zoomix license key matching the document ID.",
+          "minLength": 10,
+          "maxLength": 32,
+          "pattern": "^ZMX-[A-Z0-9]{4}-[0-9A-F]{2}$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Current activation lifecycle status.",
+          "enum": ["unused", "active", "revoked"]
+        },
+        "hardwareId": {
+          "type": "string",
+          "description": "Bound SHA-256 hardware or browser installation identifier.",
+          "minLength": 12,
+          "maxLength": 80,
+          "pattern": "^(HW|WEB)-[A-Z0-9_-]+$"
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Non-PII operating system or runtime label of the bound device.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "activatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded when the first device bound this key."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the license key was issued."
+        }
+      },
+      "required": ["key", "status", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator record permitted to provision and revoke license keys.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/licenses/{licenseKey}": {
+      "schema": {
+        "$ref": "#/entities/License"
+      },
+      "description": "License keys collection keyed by exact normalized license string (ZMX-XXXX-YY)."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Administrator UID allowlist for managing Zoomix Studio licenses."
+    }
+  }
+}

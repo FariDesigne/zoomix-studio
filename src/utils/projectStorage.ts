@@ -1,7 +1,10 @@
 import {
+  AudioConfig,
   BackgroundConfig,
+  CalloutLayer,
   CursorConfig,
   FrameConfig,
+  MediaOverlayLayer,
   OverlayEffectSegment,
   SavedProjectMedia,
   SavedProjectSummary,
@@ -60,11 +63,15 @@ export function generateProjectThumbnail(params: {
   currentTime: number;
   cursorTime?: number;
   zoomSegments: ZoomSegment[];
+  clipSegments?: VideoClipSegment[];
   overlaySegments?: OverlayEffectSegment[];
+  calloutLayers?: CalloutLayer[];
   background: BackgroundConfig;
   frame: FrameConfig;
   cursor: CursorConfig;
   bgImageElement: HTMLImageElement | null;
+  mediaOverlays?: MediaOverlayLayer[];
+  mediaOverlayDrawables?: Record<string, HTMLImageElement | HTMLVideoElement | null>;
 }): string | null {
   try {
     const {
@@ -78,6 +85,8 @@ export function generateProjectThumbnail(params: {
       frame,
       cursor,
       bgImageElement,
+      mediaOverlays,
+      mediaOverlayDrawables,
     } = params;
 
     const dims = getOutputDimensions(
@@ -118,13 +127,17 @@ export function generateProjectThumbnail(params: {
       videoHeight: source.height,
       currentTime,
       cursorTime,
+      clipSegments: params.clipSegments,
       zoomSegments,
       overlaySegments,
+      calloutLayers: params.calloutLayers,
       background,
       frame,
       cursor,
       cursorTrack: source.cursorTrack,
       bgImageElement,
+      mediaOverlays,
+      mediaOverlayDrawables,
       showFocusGuide: false,
       showCustomCursorArrow: source.origin === 'sample',
     });
@@ -158,9 +171,12 @@ export async function saveProjectToDB(params: {
   zoomSegments: ZoomSegment[];
   clipSegments?: VideoClipSegment[];
   overlaySegments?: OverlayEffectSegment[];
+  calloutLayers?: CalloutLayer[];
+  mediaOverlays?: MediaOverlayLayer[];
   frame: FrameConfig;
   background: BackgroundConfig;
   cursor: CursorConfig;
+  audio?: AudioConfig;
   thumbnailDataUrl: string | null;
   skipVideoBlob?: boolean;
   skipBgBlob?: boolean;
@@ -192,9 +208,11 @@ export async function saveProjectToDB(params: {
 
   const canSkipVideo = Boolean(params.skipVideoBlob && hasExistingMediaRecord);
   const canSkipBg = Boolean(params.skipBgBlob && hasExistingMediaRecord);
+  const hasOverlayMedia = Boolean(params.mediaOverlays?.some((l) => Boolean(l.url)));
+  const hasBgmAudio = Boolean(params.audio?.bgmUrl);
 
   let existingMedia: SavedProjectMedia | undefined;
-  if ((canSkipVideo || canSkipBg) && !(canSkipVideo && canSkipBg)) {
+  if (canSkipVideo || canSkipBg || hasOverlayMedia || hasBgmAudio) {
     existingMedia = await new Promise<SavedProjectMedia | undefined>((resolve) => {
       const tx = db.transaction(STORE_MEDIA, 'readonly');
       const req = tx.objectStore(STORE_MEDIA).get(id);
@@ -210,6 +228,27 @@ export async function saveProjectToDB(params: {
   const bgImageBlob = canSkipBg
     ? existingMedia?.bgImageBlob ?? null
     : await urlToBlob(params.background.imageUrl);
+
+  const bgmBlob = params.audio?.bgmUrl
+    ? (await urlToBlob(params.audio.bgmUrl)) || existingMedia?.bgmBlob || null
+    : null;
+
+  const nextOverlayBlobs: Record<string, Blob> = {};
+  const persistedMediaOverlays: MediaOverlayLayer[] = [];
+  for (const layer of params.mediaOverlays || []) {
+    if (layer.url) {
+      const blob =
+        (await urlToBlob(layer.url)) || existingMedia?.overlayBlobs?.[layer.id] || null;
+      if (blob) {
+        nextOverlayBlobs[layer.id] = blob;
+        persistedMediaOverlays.push({ ...layer, url: 'stored-overlay' });
+      } else {
+        persistedMediaOverlays.push({ ...layer, url: null });
+      }
+    } else {
+      persistedMediaOverlays.push({ ...layer, url: null });
+    }
+  }
 
   const hasStoredBgImage =
     params.background.type === 'image' &&
@@ -241,9 +280,24 @@ export async function saveProjectToDB(params: {
     zoomSegments: params.zoomSegments,
     clipSegments: params.clipSegments,
     overlaySegments: params.overlaySegments,
+    calloutLayers: params.calloutLayers,
+    mediaOverlays: persistedMediaOverlays,
+    audio: params.audio
+      ? {
+          ...params.audio,
+          bgmUrl: bgmBlob ? 'stored-bgm' : null,
+        }
+      : undefined,
   };
 
-  if (canSkipVideo && canSkipBg) {
+  if (
+    canSkipVideo &&
+    canSkipBg &&
+    !hasOverlayMedia &&
+    !existingMedia?.overlayBlobs &&
+    !bgmBlob &&
+    !existingMedia?.bgmBlob
+  ) {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction([STORE_PROJECTS], 'readwrite');
       tx.objectStore(STORE_PROJECTS).put(summary);
@@ -255,6 +309,8 @@ export async function saveProjectToDB(params: {
       id,
       videoBlob,
       bgImageBlob,
+      bgmBlob,
+      overlayBlobs: Object.keys(nextOverlayBlobs).length > 0 ? nextOverlayBlobs : undefined,
     };
 
     await new Promise<void>((resolve, reject) => {
@@ -273,6 +329,8 @@ export async function loadProjectFromDB(id: string): Promise<{
   summary: SavedProjectSummary;
   source: VideoSource;
   bgImageUrl: string | null;
+  bgmUrl: string | null;
+  mediaOverlays: MediaOverlayLayer[];
 } | null> {
   const db = await openStudioDB();
 
@@ -305,6 +363,25 @@ export async function loadProjectFromDB(id: string): Promise<{
     bgImageUrl = URL.createObjectURL(media.bgImageBlob);
   }
 
+  let bgmUrl: string | null = null;
+  if (media?.bgmBlob) {
+    bgmUrl = URL.createObjectURL(media.bgmBlob);
+  }
+
+  const restoredMediaOverlays: MediaOverlayLayer[] = (summary.mediaOverlays || []).map((layer) => {
+    const blob = media?.overlayBlobs?.[layer.id];
+    if (blob) {
+      return {
+        ...layer,
+        url: URL.createObjectURL(blob),
+      };
+    }
+    return {
+      ...layer,
+      url: layer.url && layer.url !== 'stored-overlay' ? layer.url : null,
+    };
+  });
+
   return {
     summary,
     source: {
@@ -318,6 +395,8 @@ export async function loadProjectFromDB(id: string): Promise<{
       cursorTrack: summary.sourceMeta.cursorTrack,
     },
     bgImageUrl,
+    bgmUrl,
+    mediaOverlays: restoredMediaOverlays,
   };
 }
 

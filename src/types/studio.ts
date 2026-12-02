@@ -1,5 +1,7 @@
 export type Language = 'ar' | 'en';
 
+export type ThemeMode = 'dark' | 'light';
+
 export type AspectRatioPreset = '16:9' | '9:16' | '1:1' | '4:3' | 'auto';
 
 export type EasingType = 'cubic' | 'expo' | 'spring' | 'linear';
@@ -8,17 +10,79 @@ export type BackgroundType = 'gradient' | 'solid' | 'image';
 
 export type RecordingQuality = 'medium' | 'good' | 'excellent';
 
-export type InspectorTab = 'zoom' | 'effects' | 'frame' | 'background' | 'cursor';
+export type InspectorTab = 'zoom' | 'effects' | 'overlay' | 'audio' | 'frame' | 'background' | 'cursor';
 
 export type OverlayShapeType = 'circle' | 'square' | 'rectangle';
 
+export type MediaOverlayKind = 'webcam' | 'image' | 'video';
+
 export type BlurTargetMode = 'inside' | 'outside';
+
+export type ZoomTransitionType =
+  | 'none'
+  | 'zoom-in-punch'
+  | 'zoom-out-reveal'
+  | 'zoom-whip-pan'
+  | 'zoom-tilt-spin'
+  | 'zoom-portal-blur';
+
+export interface ZoomTransitionConfig {
+  type: ZoomTransitionType;
+  duration: number; // 0.25..1.5 seconds
+}
 
 export interface VideoClipSegment {
   id: string;
   sourceStart: number; // seconds in raw source video
   sourceEnd: number;   // seconds in raw source video
+  transitionIn?: ZoomTransitionConfig;
+  transitionOut?: ZoomTransitionConfig;
 }
+
+export type CalloutKind = 'text' | 'arrow' | 'box';
+
+export interface CalloutLayer {
+  id: string;
+  kind: CalloutKind;
+  startTime: number; // edited timeline seconds
+  endTime: number;   // edited timeline seconds
+  transitionDuration: number; // fade/pop duration seconds
+  x: number; // normalized 0..1 on video
+  y: number; // normalized 0..1 on video
+  width: number;  // normalized 0.04..0.95 (for box)
+  height: number; // normalized 0.04..0.95 (for box)
+  targetX?: number; // normalized 0..1 arrow tip X
+  targetY?: number; // normalized 0..1 arrow tip Y
+  text?: string;
+  fontSize?: number; // 18..64 px in 1080p ref space
+  color: string;
+  bgColor?: string;
+  bgOpacity?: number; // 0..1
+  strokeWidth?: number; // 2..14 px in 1080p ref space
+  borderRadius?: number; // 0..32 px
+}
+
+export interface AudioConfig {
+  sourceVolume: number; // 0..1.5 (1.0 = 100%)
+  fadeInDuration: number; // 0..5 seconds
+  fadeOutDuration: number; // 0..5 seconds
+  bgmUrl: string | null;
+  bgmName: string | null;
+  bgmVolume: number; // 0..1
+  bgmReplaceOriginal: boolean;
+  bgmLoop: boolean;
+}
+
+export type ShortcutActionId =
+  | 'playPause'
+  | 'splitClip'
+  | 'addZoom'
+  | 'prevFrame'
+  | 'nextFrame'
+  | 'toggleMute'
+  | 'toggleFullscreen';
+
+export type ShortcutMap = Record<ShortcutActionId, string>;
 
 export interface OverlayEffectSegment {
   id: string;
@@ -37,6 +101,32 @@ export interface OverlayEffectSegment {
   transitionDuration: number; // fade in/out seconds
 }
 
+export interface MediaOverlayLayer {
+  id: string;
+  kind: MediaOverlayKind;
+  name: string;
+  url: string | null; // blob/data URL for image/video/recorded webcam; null when live webcam stream
+  deviceId?: string;
+  visible: boolean;
+  shape: OverlayShapeType;
+  x: number; // 0..1 center X on output canvas
+  y: number; // 0..1 center Y on output canvas
+  size: number; // 0.08..0.85 ratio of shorter output canvas side
+  rectAspect?: number; // height / width ratio in rectangle mode (default 0.625)
+  borderRadius: number; // 0..48 px (in 1080p ref space) for square/rectangle
+  borderWidth: number; // 0..12 px
+  borderColor: string;
+  shadowIntensity: number; // 0..1
+  opacity: number; // 0.1..1.0
+  mirror: boolean;
+  muted?: boolean;
+  loop?: boolean;
+  alwaysVisible?: boolean;
+  startTime?: number;
+  endTime?: number;
+  sourceOffset?: number;
+}
+
 export type Zoom3DPreset =
   | 'flat'
   | 'dynamic-mouse'
@@ -47,7 +137,7 @@ export type Zoom3DPreset =
   | 'cinematic-sweep'
   | 'custom';
 
-export type WhooshSoundType = 'none' | 'soft' | 'cinematic' | 'modern';
+export type WhooshSoundType = 'none' | 'soft' | 'cinematic' | 'modern' | 'custom';
 
 export interface ZoomSegment {
   id: string;
@@ -60,7 +150,9 @@ export interface ZoomSegment {
   easing: EasingType;
   followCursor?: boolean;
   whooshSound?: WhooshSoundType;
-  whooshVolume?: number; // 0.1..1.0
+  whooshVolume?: number; // 0.01..1.0
+  whooshCustomUrl?: string | null;
+  whooshCustomName?: string | null;
   cardScale?: number; // 0.8..2.5 independent card scale during zoom (can overflow edges)
   cardOffsetX?: number; // -1..1 horizontal pan offset during zoom
   cardOffsetY?: number; // -1..1 vertical pan offset during zoom
@@ -91,11 +183,13 @@ export interface BackgroundConfig {
 export interface FrameConfig {
   aspectRatio: AspectRatioPreset;
   padding: number; // 0..0.22 ratio of shorter canvas dimension
-  borderRadius: number; // 0..40 px (in 1080p reference space)
+  borderRadius: number; // 0..64 px (in 1080p reference space)
   shadowIntensity: number; // 0..1
+  shadowOffsetX?: number; // -1..1 (left to right)
+  shadowOffsetY?: number; // -1..1 (top to bottom)
   showWindowBar: boolean;
   windowBarTheme: 'dark' | 'light';
-  freeScale?: number; // 0.5..4.5 independent video/frame zoom (can exceed canvas edges)
+  freeScale?: number; // 0.3..4.0 independent video/frame zoom
   freeOffsetX?: number; // -1..1 horizontal pan offset
   freeOffsetY?: number; // -1..1 vertical pan offset
 }
@@ -213,11 +307,16 @@ export interface SavedProjectSummary {
   zoomSegments: ZoomSegment[];
   clipSegments?: VideoClipSegment[];
   overlaySegments?: OverlayEffectSegment[];
+  calloutLayers?: CalloutLayer[];
+  mediaOverlays?: MediaOverlayLayer[];
+  audio?: AudioConfig;
 }
 
 export interface SavedProjectMedia {
   id: string;
   videoBlob: Blob | null;
   bgImageBlob: Blob | null;
+  bgmBlob?: Blob | null;
+  overlayBlobs?: Record<string, Blob>;
 }
 
