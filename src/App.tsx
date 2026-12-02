@@ -247,6 +247,11 @@ export default function App() {
   const lastFrameTimeRef = useRef<number>(0);
   const pendingSeekTimeRef = useRef<number | null>(null);
   const seekStartedAtRef = useRef<number>(0);
+  const isPlayingRef = useRef<boolean>(false);
+  isPlayingRef.current = isPlaying;
+  const isScrubbingRef = useRef<boolean>(false);
+  const activeClipIdxRef = useRef<number>(0);
+  const lastManualSeekAtRef = useRef<number>(0);
 
   // Auto-save & safe close-flush refs
   const activeProjectIdRef = useRef<string | null>(null);
@@ -1143,11 +1148,11 @@ export default function App() {
     );
     const totalEditedDur = getEditedDuration(clipSegments, source.duration);
     const startMap = editedTimeToSourceTime(currentTimeRef.current, clipSegments, source.duration);
-    let activeClipIdx = startMap.span.index;
+    activeClipIdxRef.current = startMap.span.index;
 
     lastFrameTimeRef.current = performance.now();
 
-    if (source.origin !== 'sample' && videoRef.current) {
+    if (source.origin !== 'sample' && videoRef.current && !isScrubbingRef.current) {
       if (Math.abs(videoRef.current.currentTime - startMap.sourceTime) > 0.06) {
         videoRef.current.currentTime = startMap.sourceTime;
       }
@@ -1160,6 +1165,11 @@ export default function App() {
       const dt = (now - lastFrameTimeRef.current) / 1000;
       lastFrameTimeRef.current = now;
 
+      if (isScrubbingRef.current) {
+        rafPlaybackRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
       if (source.origin === 'sample') {
         setCurrentTime((prev) => {
           const next = prev + dt * playbackRate;
@@ -1171,13 +1181,16 @@ export default function App() {
         });
       } else if (videoRef.current) {
         const video = videoRef.current;
-        const activeSpan = spans[activeClipIdx] || spans[spans.length - 1];
-        if (!video.seeking) {
+        const activeIdx = Math.max(0, Math.min(spans.length - 1, activeClipIdxRef.current));
+        const activeSpan = spans[activeIdx];
+        const waitingForManualSeek = now - lastManualSeekAtRef.current < 120;
+        if (!video.seeking && !waitingForManualSeek) {
           const vt = video.currentTime;
           if (vt >= activeSpan.clip.sourceEnd - 0.03) {
-            if (activeClipIdx < spans.length - 1) {
-              activeClipIdx += 1;
-              const nextSpan = spans[activeClipIdx];
+            if (activeIdx < spans.length - 1) {
+              const nextIdx = activeIdx + 1;
+              activeClipIdxRef.current = nextIdx;
+              const nextSpan = spans[nextIdx];
               video.currentTime = nextSpan.clip.sourceStart;
               setCurrentTime(nextSpan.editedStart);
             } else {
@@ -1245,7 +1258,7 @@ export default function App() {
     lastPreviewTimeRef.current = currentTime;
     lastPreviewSourceTimeRef.current = currentSourceTime;
 
-    if (isMuted) return;
+    if (isMuted || isScrubbingRef.current) return;
 
     if (
       cursor.clickSound &&
@@ -1306,12 +1319,17 @@ export default function App() {
       if (!source) return;
       const totalDur = getEditedDuration(clipSegments, source.duration);
       const clampedEdited = Math.max(0, Math.min(totalDur, time));
+      currentTimeRef.current = clampedEdited;
+      lastManualSeekAtRef.current = performance.now();
       setCurrentTime(clampedEdited);
-      const mappedSourceTime = editedTimeToSourceTime(
+
+      const mapped = editedTimeToSourceTime(
         clampedEdited,
         clipSegments,
         source.duration
-      ).sourceTime;
+      );
+      activeClipIdxRef.current = mapped.span.index;
+      const mappedSourceTime = mapped.sourceTime;
 
       const video = videoRef.current;
       if (source.origin !== 'sample' && video) {
@@ -1347,6 +1365,61 @@ export default function App() {
     },
     [source, clipSegments, audioConfig.bgmUrl, audioConfig.bgmLoop]
   );
+
+  const handleScrubStart = useCallback(() => {
+    isScrubbingRef.current = true;
+    if (videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+    if (bgmAudioRef.current && !bgmAudioRef.current.paused) {
+      bgmAudioRef.current.pause();
+    }
+  }, []);
+
+  const handleScrubEnd = useCallback(() => {
+    isScrubbingRef.current = false;
+    lastFrameTimeRef.current = performance.now();
+    if (!source || !isPlayingRef.current) return;
+
+    const totalDur = getEditedDuration(clipSegments, source.duration);
+    const clampedEdited = Math.max(0, Math.min(totalDur, currentTimeRef.current));
+    const mapped = editedTimeToSourceTime(clampedEdited, clipSegments, source.duration);
+    activeClipIdxRef.current = mapped.span.index;
+
+    if (clampedEdited >= totalDur - 0.03) {
+      setCurrentTime(totalDur);
+      setIsPlaying(false);
+      return;
+    }
+
+    if (source.origin !== 'sample' && videoRef.current) {
+      const video = videoRef.current;
+      const targetSrcTime = pendingSeekTimeRef.current ?? mapped.sourceTime;
+      if (!video.seeking && Math.abs(video.currentTime - targetSrcTime) > 0.04) {
+        video.currentTime = targetSrcTime;
+      }
+      video.play().catch(() => {});
+    }
+
+    const bgm = bgmAudioRef.current;
+    if (bgm && audioConfig.bgmUrl) {
+      const bgmDur = Number.isFinite(bgm.duration) && bgm.duration > 0 ? bgm.duration : 0;
+      const targetBgmTime =
+        bgmDur > 0
+          ? audioConfig.bgmLoop
+            ? clampedEdited % bgmDur
+            : Math.min(bgmDur, clampedEdited)
+          : clampedEdited;
+      try {
+        if (Math.abs(bgm.currentTime - targetBgmTime) > 0.15) {
+          bgm.currentTime = targetBgmTime;
+        }
+      } catch {
+        // Ignore seek before metadata ready
+      }
+      bgm.play().catch(() => {});
+    }
+  }, [source, clipSegments, audioConfig.bgmUrl, audioConfig.bgmLoop]);
 
   const handleTogglePlay = useCallback(() => {
     if (!source) return;
@@ -2321,8 +2394,10 @@ export default function App() {
             if (Math.abs(videoRef.current.currentTime - pending) > 0.015) {
               seekStartedAtRef.current = performance.now();
               videoRef.current.currentTime = pending;
+              return;
             }
           }
+          lastManualSeekAtRef.current = 0;
         }}
       />
 
@@ -2456,6 +2531,8 @@ export default function App() {
               fullscreenToggleRef={fullscreenToggleRef}
               onTogglePlay={handleTogglePlay}
               onSeek={handleSeek}
+              onScrubStart={handleScrubStart}
+              onScrubEnd={handleScrubEnd}
               onChangePlaybackRate={setPlaybackRate}
               onToggleMute={() => setIsMuted((m) => !m)}
               onTogglePickFocus={() => {
@@ -2540,6 +2617,8 @@ export default function App() {
               onRedo={handleRedo}
               onOpenSaveProject={() => setShowSaveModal(true)}
               onSeek={handleSeek}
+              onScrubStart={handleScrubStart}
+              onScrubEnd={handleScrubEnd}
               onSelectClip={(id) => {
                 setSelectedClipId(id);
                 if (id) {

@@ -57,6 +57,8 @@ interface TimelineEditorProps {
   onRedo: () => void;
   onOpenSaveProject: () => void;
   onSeek: (time: number) => void;
+  onScrubStart?: () => void;
+  onScrubEnd?: () => void;
   onSelectClip: (id: string | null) => void;
   onSelectTransition?: (slot: TransitionSlotSelection | null) => void;
   onSplitAtPlayhead: () => void;
@@ -158,6 +160,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onRedo,
   onOpenSaveProject,
   onSeek,
+  onScrubStart,
+  onScrubEnd,
   onSelectClip,
   onSelectTransition,
   onSplitAtPlayhead,
@@ -188,6 +192,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const pendingClipScrubRef = useRef<{ originX: number; fromTransition?: boolean } | null>(null);
+  const suppressTransitionClickRef = useRef<boolean>(false);
   const [dragMode, setDragMode] = useState<DragMode | null>(null);
   const [timelineZoom, setTimelineZoom] = useState<number>(1);
 
@@ -250,14 +256,36 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
     return ratio * safeDuration;
   };
 
-  const handlePointerDownTrack = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).dataset.segControl) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+  const startScrub = (e: React.PointerEvent<HTMLElement>) => {
+    pendingClipScrubRef.current = null;
+    if (trackRef.current) {
+      try {
+        trackRef.current.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture fails on synthetic pointer
+      }
+    }
     setDragMode({ type: 'scrub' });
+    onScrubStart?.();
     onSeek(clientXToTime(e.clientX));
   };
 
+  const handlePointerDownTrack = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).dataset.segControl) return;
+    startScrub(e);
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragMode && pendingClipScrubRef.current && trackRef.current) {
+      if (Math.abs(e.clientX - pendingClipScrubRef.current.originX) >= 4) {
+        if (pendingClipScrubRef.current.fromTransition) {
+          suppressTransitionClickRef.current = true;
+        }
+        startScrub(e);
+      }
+      return;
+    }
+
     if (!dragMode || !trackRef.current) return;
     const rect = trackRef.current.getBoundingClientRect();
     const pxPerSec = Math.max(1, rect.width) / safeDuration;
@@ -373,6 +401,10 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   };
 
   const handlePointerUp = () => {
+    pendingClipScrubRef.current = null;
+    if (dragMode?.type === 'scrub') {
+      onScrubEnd?.();
+    }
     setDragMode(null);
   };
 
@@ -764,6 +796,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
           onPointerDown={handlePointerDownTrack}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           style={{ width: `${timelineZoom * 100}%`, minWidth: '100%' }}
           className="relative pt-5 pb-1.5 px-0 cursor-pointer overflow-hidden"
         >
@@ -799,6 +832,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     onSelectClip(span.clip.id);
+                    pendingClipScrubRef.current = { originX: e.clientX };
                   }}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                   className={`absolute top-1 bottom-1 rounded-md border flex items-center justify-between overflow-hidden transition-colors cursor-pointer ${
@@ -892,9 +926,17 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     data-seg-control="true"
                     title={t.zoomTransitionIntroLabel}
                     aria-label={t.zoomTransitionIntroLabel}
-                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      suppressTransitionClickRef.current = false;
+                      pendingClipScrubRef.current = { originX: e.clientX, fromTransition: true };
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (suppressTransitionClickRef.current) {
+                        suppressTransitionClickRef.current = false;
+                        return;
+                      }
                       onSelectTransition({ clipId: firstSpan.clip.id, edge: 'in' });
                     }}
                     style={{ left: '0.25%' }}
@@ -926,9 +968,17 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                         data-seg-control="true"
                         title={t.zoomTransitionSeamLabel(sIdx + 1)}
                         aria-label={t.zoomTransitionSeamLabel(sIdx + 1)}
-                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          suppressTransitionClickRef.current = false;
+                          pendingClipScrubRef.current = { originX: e.clientX, fromTransition: true };
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (suppressTransitionClickRef.current) {
+                            suppressTransitionClickRef.current = false;
+                            return;
+                          }
                           onSelectTransition({
                             clipId: span.clip.id,
                             edge: 'in',
@@ -955,9 +1005,17 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                     data-seg-control="true"
                     title={t.zoomTransitionOutroLabel}
                     aria-label={t.zoomTransitionOutroLabel}
-                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      suppressTransitionClickRef.current = false;
+                      pendingClipScrubRef.current = { originX: e.clientX, fromTransition: true };
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (suppressTransitionClickRef.current) {
+                        suppressTransitionClickRef.current = false;
+                        return;
+                      }
                       onSelectTransition({ clipId: lastSpan.clip.id, edge: 'out' });
                     }}
                     style={{ left: 'calc(100% - 22px)' }}
@@ -1391,12 +1449,29 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             </div>
           ))}
 
-          {/* Playhead Needle */}
+          {/* Playhead Needle (directly grabbable across ruler & track) */}
           <div
             style={{ left: `${playheadPct}%` }}
             className="absolute top-0 bottom-0 w-0.5 bg-[#F43F5E] pointer-events-none z-30"
           >
-            <div className="w-2.5 h-2.5 -ml-[4px] bg-[#F43F5E] rounded-b-sm" />
+            <div
+              data-seg-control="true"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                startScrub(e);
+              }}
+              className="pointer-events-auto absolute top-0 -left-[7px] w-4 h-5 flex justify-center cursor-ew-resize z-40"
+            >
+              <div className="w-2.5 h-2.5 bg-[#F43F5E] rounded-b-sm shadow-sm" />
+            </div>
+            <div
+              data-seg-control="true"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                startScrub(e);
+              }}
+              className="pointer-events-auto absolute top-5 bottom-0 -left-[5px] w-3 cursor-ew-resize"
+            />
           </div>
         </div>
       </div>

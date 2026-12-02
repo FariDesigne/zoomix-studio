@@ -80,6 +80,8 @@ interface PreviewStageProps {
   fullscreenToggleRef?: React.MutableRefObject<(() => void) | null>;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
+  onScrubStart?: () => void;
+  onScrubEnd?: () => void;
   onChangePlaybackRate: (rate: number) => void;
   onToggleMute: () => void;
   onTogglePickFocus: () => void;
@@ -155,6 +157,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   fullscreenToggleRef,
   onTogglePlay,
   onSeek,
+  onScrubStart,
+  onScrubEnd,
   onChangePlaybackRate,
   onToggleMute,
   onTogglePickFocus,
@@ -1778,6 +1782,9 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             max={Math.max(0.1, editedDuration)}
             step={0.05}
             value={Math.min(currentTime, editedDuration)}
+            onPointerDown={() => onScrubStart?.()}
+            onPointerUp={() => onScrubEnd?.()}
+            onPointerCancel={() => onScrubEnd?.()}
             onChange={(e) => onSeek(parseFloat(e.target.value))}
             dir="ltr"
             aria-label="Seek timeline"
