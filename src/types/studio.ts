@@ -10,7 +10,7 @@ export type BackgroundType = 'gradient' | 'solid' | 'image';
 
 export type RecordingQuality = 'medium' | 'good' | 'excellent';
 
-export type InspectorTab = 'zoom' | 'effects' | 'overlay' | 'audio' | 'frame' | 'background' | 'cursor';
+export type InspectorTab = 'zoom' | 'effects' | 'overlay' | 'audio' | 'frame' | 'background';
 
 export type OverlayShapeType = 'circle' | 'square' | 'rectangle';
 
@@ -249,6 +249,7 @@ export interface CursorConfig {
   spotlightColor: string;
   spotlightSize: number; // 12..80 px in 1080p space
   spotlightOpacity: number; // 0.1..1.0
+  clickEffectSpeed?: number; // 0.4..2.5 speed multiplier (default 1.0)
 }
 
 export interface VideoSource {

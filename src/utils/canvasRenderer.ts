@@ -24,7 +24,11 @@ import {
   unprojectCanvasPointToCardLocal,
 } from './perspective3d';
 import { GRADIENT_PRESETS } from './presets';
-import { buildEditedClipSpans, getEditedDuration } from './timelineClips';
+import {
+  buildEditedClipSpans,
+  getClipTransitionBounds,
+  getEditedDuration,
+} from './timelineClips';
 
 export interface RenderFrameParams {
   ctx: CanvasRenderingContext2D;
@@ -591,6 +595,30 @@ function drawTrimmedVideo(
   }
 }
 
+function mapNormalizedVideoPointToCanvas(
+  nx: number,
+  ny: number,
+  layout: CardLayout,
+  video: HTMLVideoElement | HTMLCanvasElement
+): { x: number; y: number } {
+  const rawW = video instanceof HTMLCanvasElement ? video.width : video.videoWidth;
+  const rawH = video instanceof HTMLCanvasElement ? video.height : video.videoHeight;
+  if (rawW > 64 && rawH > 64) {
+    const sw = rawW - 4;
+    const sh = rawH - 4;
+    const adjX = (nx * rawW - 1) / sw;
+    const adjY = (ny * rawH - 1) / sh;
+    return {
+      x: (layout.drawX - 0.5) + adjX * (layout.drawW + 1),
+      y: (layout.drawY - 0.5) + adjY * (layout.drawH + 1),
+    };
+  }
+  return {
+    x: (layout.drawX - 0.5) + nx * (layout.drawW + 1),
+    y: (layout.drawY - 0.5) + ny * (layout.drawH + 1),
+  };
+}
+
 function computeTimedFade(
   startTime: number,
   endTime: number,
@@ -720,15 +748,18 @@ export function computeZoomTransitionAtTime(
 
   // 1. Cut seams between adjacent clips (stored on rightClip.transitionIn)
   for (let i = 1; i < spans.length; i++) {
-    const prevSpan = spans[i - 1];
     const nextSpan = spans[i];
     const seamConfig = nextSpan.clip.transitionIn;
     if (!seamConfig || seamConfig.type === 'none') continue;
 
-    const maxAllowed = Math.min(prevSpan.duration * 0.85, nextSpan.duration * 0.85, 1.5);
-    const totalSeamDur = Math.max(0.15, Math.min(seamConfig.duration, maxAllowed));
-    const halfDur = totalSeamDur * 0.5;
-    const seamTime = nextSpan.editedStart;
+    const bounds = getClipTransitionBounds(
+      clipSegments,
+      nextSpan.clip.id,
+      'in',
+      seamConfig.duration
+    );
+    const halfDur = Math.max(0.05, bounds.effectiveDuration * 0.5);
+    const seamTime = bounds.anchorTime;
 
     if (currentTime >= seamTime - halfDur && currentTime <= seamTime) {
       const intensity = (currentTime - (seamTime - halfDur)) / halfDur;
@@ -743,7 +774,13 @@ export function computeZoomTransitionAtTime(
   // 2. Opening transition at video start (clip 0 transitionIn)
   const intro = first.clip.transitionIn;
   if (intro && intro.type !== 'none') {
-    const introDur = Math.max(0.15, Math.min(intro.duration, first.duration * 0.48, 1.5));
+    const bounds = getClipTransitionBounds(
+      clipSegments,
+      first.clip.id,
+      'in',
+      intro.duration
+    );
+    const introDur = Math.max(0.1, bounds.effectiveDuration);
     if (currentTime >= 0 && currentTime <= introDur) {
       const intensity = 1 - currentTime / introDur;
       return evaluateTransitionEffect(intro.type, 'in', intensity);
@@ -753,7 +790,13 @@ export function computeZoomTransitionAtTime(
   // 3. Closing transition at video end (last clip transitionOut)
   const outro = last.clip.transitionOut;
   if (outro && outro.type !== 'none') {
-    const outroDur = Math.max(0.15, Math.min(outro.duration, last.duration * 0.48, 1.5));
+    const bounds = getClipTransitionBounds(
+      clipSegments,
+      last.clip.id,
+      'out',
+      outro.duration
+    );
+    const outroDur = Math.max(0.1, bounds.effectiveDuration);
     const outroStart = totalDur - outroDur;
     if (currentTime >= outroStart && currentTime <= totalDur + 0.01) {
       const intensity = Math.max(0, Math.min(1, (currentTime - outroStart) / outroDur));
@@ -1296,8 +1339,10 @@ function renderCardContents(opts: {
     }
 
     if (cursorAlpha > 0.01) {
-      const cx = layout.drawX + cursorPos.x * layout.drawW;
-      const cy = layout.drawY + cursorPos.y * layout.drawH;
+      const mapped = mapNormalizedVideoPointToCanvas(cursorPos.x, cursorPos.y, layout, video);
+      const cx = mapped.x;
+      const cy = mapped.y;
+      const effectiveZoom = layout.drawW / Math.max(1, layout.videoW);
 
       drawCursorEffectsOnCanvas({
         ctx,
@@ -1307,6 +1352,7 @@ function renderCardContents(opts: {
         cursor,
         rippleProgress: camera.rippleProgress,
         alpha: cursorAlpha,
+        zoomScale: effectiveZoom,
       });
 
       if (showCustomCursorArrow && cursor.cursorStyle && cursor.cursorStyle !== 'system') {
@@ -1398,8 +1444,14 @@ function renderCardContents(opts: {
 
   // Interactive Focus Picker Reticle (Preview only, never shown during export)
   if (showFocusGuide && selectedSegment) {
-    const gx = layout.drawX + selectedSegment.focusX * layout.drawW;
-    const gy = layout.drawY + selectedSegment.focusY * layout.drawH;
+    const mappedFocus = mapNormalizedVideoPointToCanvas(
+      selectedSegment.focusX,
+      selectedSegment.focusY,
+      layout,
+      video
+    );
+    const gx = mappedFocus.x;
+    const gy = mappedFocus.y;
     const r = 18 * scaleToRef;
 
     ctx.save();
@@ -1628,7 +1680,8 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     currentTime,
     zoomSegments,
     cursorTrack,
-    resolvedCursorTime
+    resolvedCursorTime,
+    cursor.clickEffectSpeed ?? 1
   );
   const transition = computeZoomTransitionAtTime(currentTime, clipSegments);
   const camera: CameraState = {

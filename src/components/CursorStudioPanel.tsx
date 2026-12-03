@@ -158,10 +158,10 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
 
           // Subtle technical dot grid adapted to current theme
           const isDarkTheme = document.documentElement.classList.contains('dark');
-          ctx.fillStyle = isDarkTheme ? '#090B10' : '#EAE6DD';
+          ctx.fillStyle = isDarkTheme ? '#080A10' : '#EAE6DD';
           ctx.fillRect(0, 0, w, h);
           ctx.fillStyle = isDarkTheme
-            ? 'rgba(148, 163, 184, 0.14)'
+            ? 'rgba(148, 163, 184, 0.16)'
             : 'rgba(71, 85, 105, 0.22)';
           const step = 18 * dpr;
           for (let gx = step; gx < w; gx += step) {
@@ -177,9 +177,11 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
             alpha = Math.max(0.08, 1 - (idleSec - 1.8) / 0.35);
           }
 
+          const clickSpeed = Math.max(0.4, Math.min(2.5, cfg.clickEffectSpeed ?? 1.0));
+          const clickDur = 0.6 / clickSpeed;
           const elapsedClick = (now - lastClickAtRef.current) / 1000;
           const rippleProgress =
-            elapsedClick >= 0 && elapsedClick <= 0.6 ? elapsedClick / 0.6 : null;
+            elapsedClick >= 0 && elapsedClick <= clickDur ? elapsedClick / clickDur : null;
 
           const cx = pointerPosRef.current.x * w;
           const cy = pointerPosRef.current.y * h;
@@ -252,7 +254,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
             <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1] leading-4">
               {t.cursorModeLabel}
             </span>
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733]">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E]">
               <button
                 type="button"
                 onClick={() =>
@@ -286,7 +288,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
             <div
               className={`min-h-[54px] md:h-[64px] flex items-center rounded-lg px-2.5 py-1 border text-[10px] xl:text-[10.5px] leading-[1.28] ${
                 isMergeMode
-                  ? 'text-[#4A4F5A] bg-[#EFECE6] border-[#DDD8CE] dark:text-[#98A2B8] dark:bg-[#141822] dark:border-[#252B3B]'
+                  ? 'text-[#4A4F5A] bg-[#EFECE6] border-[#DDD8CE] dark:text-[#98A2B8] dark:bg-[#192032] dark:border-[#313D5B]'
                   : isDesktopApp
                   ? 'text-[#065F46] bg-[#D1FAE5] border-[#6EE7B7] dark:text-[#A7F3D0] dark:bg-[#064E3B]/25 dark:border-[#10B981]/35'
                   : 'text-[#92400E] bg-[#FEF3C7] border-[#FCD34D] dark:text-[#FDE68A] dark:bg-[#78350F]/30 dark:border-[#F59E0B]/40'
@@ -304,7 +306,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
 
           {/* Live Interactive Cursor & Click Effect Test Area (aligns bottom-to-bottom with notice box) */}
           <div className="md:col-span-5 flex flex-col">
-            <div className="flex-1 min-h-[116px] relative rounded-lg overflow-hidden border border-[#D3CDC1] bg-[#EAE6DD] dark:border-[#252B3B] dark:bg-[#090B10]">
+            <div className="flex-1 min-h-[116px] relative rounded-lg overflow-hidden border border-[#D3CDC1] bg-[#EAE6DD] dark:border-[#2D3852] dark:bg-[#080A10]">
               <canvas
                 ref={previewCanvasRef}
                 onPointerMove={(e) => {
@@ -346,7 +348,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
       {/* Arrow Size & Custom Style (Pre-Recording Only) */}
       {showInteractivePreview && !isMergeMode && (
         <>
-          <div className="space-y-1 pt-2 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+          <div className="space-y-1 pt-2 border-t border-[#E5E0D6] dark:border-[#27314A]">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">{t.cursorSizeMultiplierLabel}</span>
               <div className="flex items-center gap-3">
@@ -374,11 +376,11 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
             />
           </div>
 
-          <div className="space-y-1.5 pt-2 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+          <div className="space-y-1.5 pt-2 border-t border-[#E5E0D6] dark:border-[#27314A]">
             <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.cursorStyleLabel}</span>
 
             {/* Category Tabs */}
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733]">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E]">
               {categories.map((cat) => {
                 const active = activeCategory === cat.id;
                 return (
@@ -389,7 +391,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                     title={cat.label}
                     className={`flex items-center justify-center gap-1 py-1 px-1.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1D2330] dark:text-[#F1F3F8] font-medium'
+                        ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1D263B] dark:text-[#F1F3F8] font-medium'
                         : 'text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#CBD5E1]'
                     }`}
                   >
@@ -401,7 +403,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
             </div>
 
             {/* Visual Style Grid */}
-            <div className="grid grid-cols-4 gap-1.5 p-1.5 rounded-lg bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#1E2330]">
+            <div className="grid grid-cols-4 gap-1.5 p-1.5 rounded-lg bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E]">
               {visiblePresets.map((preset) => {
                 const selected = cursor.cursorStyle === preset.id;
                 return (
@@ -417,8 +419,8 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                     aria-label={preset.id}
                     className={`h-9 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] ring-1 ring-[#4F6EF7]/60 dark:bg-[#17213A]'
-                        : 'bg-[#F7F5F0] border-[#D3CDC1] hover:border-[#9CA3AF] dark:bg-[#141822] dark:border-[#242A3A] dark:hover:border-[#3A435B]'
+                        ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] ring-1 ring-[#4F6EF7]/60 dark:bg-[#1D2B4D]'
+                        : 'bg-[#F7F5F0] border-[#D3CDC1] hover:border-[#9CA3AF] dark:bg-[#182032] dark:border-[#2F3B57] dark:hover:border-[#495A82]'
                     }`}
                   >
                     <CursorGlyphPreview preset={preset} />
@@ -431,7 +433,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
       )}
 
       {/* Click Effect Mode */}
-      <div className={showInteractivePreview ? 'space-y-2 pt-2 border-t border-[#E5E0D6] dark:border-[#1D2230]' : 'space-y-3'}>
+      <div className={showInteractivePreview ? 'space-y-2 pt-2 border-t border-[#E5E0D6] dark:border-[#27314A]' : 'space-y-3'}>
         <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.clickEffectLabel}</span>
 
         <div className="grid grid-cols-3 gap-2">
@@ -454,8 +456,8 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                   showInteractivePreview ? 'py-1.5 px-2' : 'flex-col py-2.5 px-2'
                 } ${
                   active
-                    ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#1A1C20] dark:bg-[#17213A] dark:text-[#F1F3F8] font-medium'
-                    : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#4A4F5A] hover:text-[#1A1C20] hover:border-[#9CA3AF] dark:bg-[#0B0D12] dark:border-[#222733] dark:text-[#98A2B8] dark:hover:text-[#E2E8F0] dark:hover:border-[#333C52]'
+                    ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#1A1C20] dark:bg-[#1D2B4D] dark:text-[#F1F3F8] font-medium'
+                    : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#4A4F5A] hover:text-[#1A1C20] hover:border-[#9CA3AF] dark:bg-[#0D101A] dark:border-[#2B354E] dark:text-[#98A2B8] dark:hover:text-[#E2E8F0] dark:hover:border-[#3E4C6F]'
                 }`}
               >
                 {mode.icon}
@@ -507,8 +509,8 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
               </label>
             </div>
 
-            {/* Opacity & Effect Size */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {/* Opacity, Effect Size & Speed */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-[#333740] dark:text-[#CBD5E1]">{t.cursorOpacityLabel}</span>
@@ -546,6 +548,27 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                   className="studio-slider w-full"
                 />
               </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#333740] dark:text-[#CBD5E1]">{t.cursorSpeedLabel}</span>
+                  <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
+                    {(cursor.clickEffectSpeed ?? 1.0).toFixed(1)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.4}
+                  max={2.5}
+                  step={0.1}
+                  dir="ltr"
+                  value={cursor.clickEffectSpeed ?? 1.0}
+                  onChange={(e) =>
+                    onUpdateCursor({ clickEffectSpeed: parseFloat(e.target.value) })
+                  }
+                  className="studio-slider w-full"
+                />
+              </div>
             </div>
 
             {/* 6 Effect Variant Cards */}
@@ -560,7 +583,6 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                       onClick={() => {
                         onUpdateCursor({
                           clickEffectVariant: v.id,
-                          showSpotlight: v.id === 'spotlight' ? true : cursor.showSpotlight,
                         });
                         lastClickAtRef.current = performance.now();
                       }}
@@ -568,8 +590,8 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                         showInteractivePreview ? 'py-1.5 px-1.5' : 'py-2.5 px-2 gap-1.5'
                       } ${
                         active
-                          ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#1A1C20] dark:bg-[#17213A] dark:text-[#F1F3F8] font-medium'
-                          : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#4A4F5A] hover:text-[#1A1C20] hover:border-[#9CA3AF] dark:bg-[#0B0D12] dark:border-[#222733] dark:text-[#98A2B8] dark:hover:text-[#E2E8F0] dark:hover:border-[#333C52]'
+                          ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#1A1C20] dark:bg-[#1D2B4D] dark:text-[#F1F3F8] font-medium'
+                          : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#4A4F5A] hover:text-[#1A1C20] hover:border-[#9CA3AF] dark:bg-[#0D101A] dark:border-[#2B354E] dark:text-[#98A2B8] dark:hover:text-[#E2E8F0] dark:hover:border-[#3E4C6F]'
                       }`}
                     >
                       {v.icon}
@@ -585,20 +607,20 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
 
       {/* Sound, Persistent Spotlight & Idle Auto-Hide Toggles */}
       {showInteractivePreview ? (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#E5E0D6] dark:border-[#1D2230]">
-          <label className="flex items-center justify-start gap-2 px-2.5 py-1.5 rounded-lg border border-[#DDD8CE] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#222733] dark:bg-[#0B0D12]/80 dark:hover:bg-[#141822] transition-colors cursor-pointer select-none">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#E5E0D6] dark:border-[#27314A]">
+          <label className="flex items-center justify-start gap-2 px-2.5 py-1.5 rounded-lg border border-[#DDD8CE] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#2B354E] dark:bg-[#0D101A] dark:hover:bg-[#192032] transition-colors cursor-pointer select-none">
             <input
               type="checkbox"
               checked={cursor.showSpotlight}
               onChange={(e) => onUpdateCursor({ showSpotlight: e.target.checked })}
-              className="h-4 w-4 shrink-0 rounded border-[#C9C3B8] bg-[#F7F5F0] dark:border-[#363E52] dark:bg-[#12151E] text-[#4F6EF7]"
+              className="h-4 w-4 shrink-0 rounded border-[#C9C3B8] bg-[#F7F5F0] dark:border-[#3B4766] dark:bg-[#161D2E] text-[#4F6EF7]"
             />
             <span className="text-[11px] font-medium text-[#333740] dark:text-[#CBD5E1] leading-tight">
               {t.cursorSpotlightLabel}
             </span>
           </label>
 
-          <label className="flex items-center justify-start gap-2 px-2.5 py-1.5 rounded-lg border border-[#DDD8CE] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#222733] dark:bg-[#0B0D12]/80 dark:hover:bg-[#141822] transition-colors cursor-pointer select-none">
+          <label className="flex items-center justify-start gap-2 px-2.5 py-1.5 rounded-lg border border-[#DDD8CE] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#2B354E] dark:bg-[#0D101A] dark:hover:bg-[#192032] transition-colors cursor-pointer select-none">
             <input
               type="checkbox"
               checked={cursor.clickSound}
@@ -607,19 +629,19 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                 onUpdateCursor({ clickSound: next });
                 if (next) playClickSoundEffect();
               }}
-              className="h-4 w-4 shrink-0 rounded border-[#C9C3B8] bg-[#F7F5F0] dark:border-[#363E52] dark:bg-[#12151E] text-[#4F6EF7]"
+              className="h-4 w-4 shrink-0 rounded border-[#C9C3B8] bg-[#F7F5F0] dark:border-[#3B4766] dark:bg-[#161D2E] text-[#4F6EF7]"
             />
             <span className="text-[11px] font-medium text-[#333740] dark:text-[#CBD5E1] leading-tight">
               {t.cursorClickSoundLabel}
             </span>
           </label>
 
-          <label className="flex items-center justify-start gap-2 px-2.5 py-1.5 rounded-lg border border-[#DDD8CE] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#222733] dark:bg-[#0B0D12]/80 dark:hover:bg-[#141822] transition-colors cursor-pointer select-none">
+          <label className="flex items-center justify-start gap-2 px-2.5 py-1.5 rounded-lg border border-[#DDD8CE] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#2B354E] dark:bg-[#0D101A] dark:hover:bg-[#192032] transition-colors cursor-pointer select-none">
             <input
               type="checkbox"
               checked={cursor.hideWhenIdle}
               onChange={(e) => onUpdateCursor({ hideWhenIdle: e.target.checked })}
-              className="h-4 w-4 shrink-0 rounded border-[#C9C3B8] bg-[#F7F5F0] dark:border-[#363E52] dark:bg-[#12151E] text-[#4F6EF7]"
+              className="h-4 w-4 shrink-0 rounded border-[#C9C3B8] bg-[#F7F5F0] dark:border-[#3B4766] dark:bg-[#161D2E] text-[#4F6EF7]"
             />
             <span className="text-[11px] font-medium text-[#333740] dark:text-[#CBD5E1] leading-tight">
               {t.hideCursorIdleLabel}
@@ -627,14 +649,14 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
           </label>
         </div>
       ) : (
-        <div className="space-y-2.5 pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+        <div className="space-y-2.5 pt-3 border-t border-[#E5E0D6] dark:border-[#27314A]">
           <label className="flex items-center justify-between gap-3 cursor-pointer">
             <span className="text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.cursorSpotlightLabel}</span>
             <input
               type="checkbox"
               checked={cursor.showSpotlight}
               onChange={(e) => onUpdateCursor({ showSpotlight: e.target.checked })}
-              className="h-4 w-4 rounded border-[#C9C3B8] bg-[#EAE6DD] dark:border-[#363E52] dark:bg-[#0B0D12] text-[#4F6EF7]"
+              className="h-4 w-4 rounded border-[#C9C3B8] bg-[#EAE6DD] dark:border-[#3B4766] dark:bg-[#0D101A] text-[#4F6EF7]"
             />
           </label>
 
@@ -648,7 +670,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
                 onUpdateCursor({ clickSound: next });
                 if (next) playClickSoundEffect();
               }}
-              className="h-4 w-4 rounded border-[#C9C3B8] bg-[#EAE6DD] dark:border-[#363E52] dark:bg-[#0B0D12] text-[#4F6EF7]"
+              className="h-4 w-4 rounded border-[#C9C3B8] bg-[#EAE6DD] dark:border-[#3B4766] dark:bg-[#0D101A] text-[#4F6EF7]"
             />
           </label>
 
@@ -658,7 +680,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
               type="checkbox"
               checked={cursor.hideWhenIdle}
               onChange={(e) => onUpdateCursor({ hideWhenIdle: e.target.checked })}
-              className="h-4 w-4 rounded border-[#C9C3B8] bg-[#EAE6DD] dark:border-[#363E52] dark:bg-[#0B0D12] text-[#4F6EF7]"
+              className="h-4 w-4 rounded border-[#C9C3B8] bg-[#EAE6DD] dark:border-[#3B4766] dark:bg-[#0D101A] text-[#4F6EF7]"
             />
           </label>
         </div>

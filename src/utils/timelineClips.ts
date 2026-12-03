@@ -43,6 +43,103 @@ export function buildEditedClipSpans(clips: VideoClipSegment[]): EditedClipSpan[
   return spans;
 }
 
+export const MIN_TRANSITION_DURATION = 0.2;
+export const MAX_TRANSITION_DURATION = 4.0;
+
+export interface ClipTransitionBounds {
+  minDuration: number;
+  maxDuration: number;
+  effectiveDuration: number;
+  startTime: number;
+  endTime: number;
+  anchorTime: number;
+  isSeam: boolean;
+}
+
+export function getClipTransitionBounds(
+  clips: VideoClipSegment[],
+  clipId: string,
+  edge: 'in' | 'out',
+  requestedDuration = 0.55
+): ClipTransitionBounds {
+  const spans = buildEditedClipSpans(clips);
+  const idx = spans.findIndex((s) => s.clip.id === clipId);
+  if (idx === -1) {
+    const safeDur = Math.max(
+      MIN_TRANSITION_DURATION,
+      Math.min(MAX_TRANSITION_DURATION, requestedDuration)
+    );
+    return {
+      minDuration: MIN_TRANSITION_DURATION,
+      maxDuration: MAX_TRANSITION_DURATION,
+      effectiveDuration: safeDur,
+      startTime: 0,
+      endTime: safeDur,
+      anchorTime: 0,
+      isSeam: false,
+    };
+  }
+
+  const span = spans[idx];
+  const isCutSeam = edge === 'in' && idx > 0;
+
+  if (isCutSeam) {
+    const prevSpan = spans[idx - 1];
+    const maxByNeighbors = Math.min(prevSpan.duration * 0.85, span.duration * 0.85);
+    const maxDuration = Math.max(
+      MIN_TRANSITION_DURATION,
+      Math.min(MAX_TRANSITION_DURATION, Number(maxByNeighbors.toFixed(2)))
+    );
+    const effectiveDuration = Math.max(
+      MIN_TRANSITION_DURATION,
+      Math.min(maxDuration, requestedDuration)
+    );
+    const half = effectiveDuration * 0.5;
+    return {
+      minDuration: MIN_TRANSITION_DURATION,
+      maxDuration,
+      effectiveDuration: Number(effectiveDuration.toFixed(2)),
+      startTime: span.editedStart - half,
+      endTime: span.editedStart + half,
+      anchorTime: span.editedStart,
+      isSeam: true,
+    };
+  }
+
+  const maxByClip = span.duration * 0.65;
+  const maxDuration = Math.max(
+    MIN_TRANSITION_DURATION,
+    Math.min(MAX_TRANSITION_DURATION, Number(maxByClip.toFixed(2)))
+  );
+  const effectiveDuration = Math.max(
+    MIN_TRANSITION_DURATION,
+    Math.min(maxDuration, requestedDuration)
+  );
+
+  if (edge === 'out') {
+    const endTime = span.editedEnd;
+    return {
+      minDuration: MIN_TRANSITION_DURATION,
+      maxDuration,
+      effectiveDuration: Number(effectiveDuration.toFixed(2)),
+      startTime: Math.max(span.editedStart, endTime - effectiveDuration),
+      endTime,
+      anchorTime: endTime,
+      isSeam: false,
+    };
+  }
+
+  return {
+    minDuration: MIN_TRANSITION_DURATION,
+    maxDuration,
+    effectiveDuration: Number(effectiveDuration.toFixed(2)),
+    startTime: span.editedStart,
+    endTime: Math.min(span.editedEnd, span.editedStart + effectiveDuration),
+    anchorTime: span.editedStart,
+    isSeam: false,
+  };
+}
+
 export function getEditedDuration(
   clips: VideoClipSegment[],
   fallbackDuration: number

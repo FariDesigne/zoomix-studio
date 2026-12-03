@@ -1,11 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WindowEvent};
+use std::sync::{Arc, Mutex, OnceLock};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 #[cfg(not(windows))]
 use std::time::Duration;
 #[cfg(not(windows))]
-use tauri::{PhysicalSize, Position, Size, WebviewUrl, WebviewWindowBuilder};
+use tauri::{PhysicalSize, Position, Size};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +25,7 @@ pub struct CursorConfigPayload {
     pub spotlight_color: Option<String>,
     pub spotlight_size: Option<f64>,
     pub spotlight_opacity: Option<f64>,
+    pub click_effect_speed: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1167,6 +1171,8 @@ fn lang_pref_file_path() -> Option<std::path::PathBuf> {
     }
 }
 
+static ACTIVE_WEBVIEW_LANG: OnceLock<String> = OnceLock::new();
+
 #[cfg(windows)]
 fn read_persisted_lang() -> String {
     if let Some(path) = lang_pref_file_path() {
@@ -1181,22 +1187,274 @@ fn read_persisted_lang() -> String {
 }
 
 #[cfg(windows)]
-fn configure_webview2_locale() {
-    let lang = read_persisted_lang();
-    let flag = if lang == "en" { "--lang=en-US" } else { "--lang=ar" };
+fn windows_browser_args_for_lang(lang: &str) -> String {
+    let lang_flags = if lang == "en" {
+        "--lang=en-US --accept-lang=en-US,en"
+    } else {
+        "--lang=ar --accept-lang=ar,ar-SA,en-US"
+    };
+    format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {}",
+        lang_flags
+    )
+}
+
+#[cfg(windows)]
+fn apply_webview2_env_locale(lang: &str) {
+    let lang_flag = if lang == "en" { "--lang=en-US" } else { "--lang=ar" };
+    let accept_flag = if lang == "en" {
+        "--accept-lang=en-US,en"
+    } else {
+        "--accept-lang=ar,ar-SA,en-US"
+    };
     let current = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
-    if !current.contains("--lang=") {
-        let next = if current.trim().is_empty() {
-            flag.to_string()
-        } else {
-            format!("{} {}", current.trim(), flag)
-        };
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", next);
+    let mut parts: Vec<String> = current
+        .split_whitespace()
+        .filter(|tok| !tok.starts_with("--lang=") && !tok.starts_with("--accept-lang="))
+        .map(|s| s.to_string())
+        .collect();
+    parts.push(lang_flag.to_string());
+    parts.push(accept_flag.to_string());
+    std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", parts.join(" "));
+    if lang == "en" {
+        std::env::set_var("LANG", "en_US.UTF-8");
+        std::env::set_var("LANGUAGE", "en_US:en");
+    } else {
+        std::env::set_var("LANG", "ar_SA.UTF-8");
+        std::env::set_var("LANGUAGE", "ar");
     }
 }
 
+#[cfg(windows)]
+fn sync_webview2_preferences_locale(lang: &str) {
+    let Some(base_dir) = std::env::var_os("LOCALAPPDATA")
+        .map(|d| std::path::PathBuf::from(d).join("com.zoomixstudio.app"))
+    else {
+        return;
+    };
+    let prefs_path = base_dir
+        .join("EBWebView")
+        .join("Default")
+        .join("Preferences");
+    let Ok(raw) = std::fs::read_to_string(&prefs_path) else {
+        return;
+    };
+    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let Some(root) = doc.as_object_mut() else {
+        return;
+    };
+
+    let target_locale = if lang == "en" { "en-US" } else { "ar" };
+    let target_accept = if lang == "en" {
+        "en-US,en"
+    } else {
+        "ar,ar-SA,en-US"
+    };
+
+    let intl = root
+        .entry("intl")
+        .or_insert_with(|| serde_json::json!({}));
+    if !intl.is_object() {
+        *intl = serde_json::json!({});
+    }
+    if let Some(intl_obj) = intl.as_object_mut() {
+        let mut changed = false;
+        if intl_obj.get("app_locale").and_then(|v| v.as_str()) != Some(target_locale) {
+            intl_obj.insert("app_locale".to_string(), serde_json::json!(target_locale));
+            changed = true;
+        }
+        if intl_obj.get("selected_languages").and_then(|v| v.as_str()) != Some(target_accept) {
+            intl_obj.insert(
+                "selected_languages".to_string(),
+                serde_json::json!(target_accept),
+            );
+            changed = true;
+        }
+        if intl_obj.get("accept_languages").and_then(|v| v.as_str()) != Some(target_accept) {
+            intl_obj.insert(
+                "accept_languages".to_string(),
+                serde_json::json!(target_accept),
+            );
+            changed = true;
+        }
+        if changed {
+            if let Ok(serialized) = serde_json::to_string(&doc) {
+                let _ = std::fs::write(&prefs_path, serialized);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn configure_webview2_locale() {
+    let lang = read_persisted_lang();
+    let _ = ACTIVE_WEBVIEW_LANG.set(lang.clone());
+    apply_webview2_env_locale(&lang);
+    sync_webview2_preferences_locale(&lang);
+}
+
+#[cfg(windows)]
+mod window_title_sanitizer {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, SetWindowTextW,
+    };
+
+    static GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static GUARD_GEN: AtomicU64 = AtomicU64::new(0);
+
+    fn replace_tauri_localhost_title(title: &str) -> Option<String> {
+        let lower = title.to_ascii_lowercase();
+        if !lower.contains("tauri.localhost") {
+            return None;
+        }
+
+        const TARGETS: [&str; 5] = [
+            "https://tauri.localhost/",
+            "http://tauri.localhost/",
+            "https://tauri.localhost",
+            "http://tauri.localhost",
+            "tauri.localhost",
+        ];
+
+        let mut out = String::with_capacity(title.len());
+        let mut i = 0;
+        let bytes = lower.as_bytes();
+        let mut changed = false;
+
+        while i < title.len() {
+            let mut matched_len = 0;
+            for pat in TARGETS {
+                if bytes[i..].starts_with(pat.as_bytes()) {
+                    matched_len = pat.len();
+                    break;
+                }
+            }
+            if matched_len > 0 {
+                out.push_str("Zoomix Studio");
+                i += matched_len;
+                changed = true;
+            } else if let Some(ch) = title[i..].chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+
+        if changed {
+            Some(out)
+        } else {
+            None
+        }
+    }
+
+    unsafe extern "system" fn enum_window_proc(hwnd: HWND, _lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 || len > 512 {
+            return 1;
+        }
+        let mut buf: Vec<u16> = vec![0; (len as usize) + 1];
+        let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if copied <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..copied as usize]);
+        if let Some(updated) = replace_tauri_localhost_title(&title) {
+            let wide: Vec<u16> = updated.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = SetWindowTextW(hwnd, wide.as_ptr());
+        }
+        1
+    }
+
+    pub fn sanitize_now() {
+        unsafe {
+            let _ = EnumWindows(Some(enum_window_proc), 0);
+        }
+    }
+
+    pub fn begin_guard() {
+        let gen = GUARD_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        GUARD_ACTIVE.store(true, Ordering::SeqCst);
+        sanitize_now();
+
+        std::thread::spawn(move || {
+            for _ in 0..750 {
+                if !GUARD_ACTIVE.load(Ordering::SeqCst)
+                    || GUARD_GEN.load(Ordering::SeqCst) != gen
+                {
+                    break;
+                }
+                sanitize_now();
+                std::thread::sleep(Duration::from_millis(45));
+            }
+        });
+    }
+
+    pub fn finish_guard(active_capture: bool) {
+        let gen = GUARD_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        if !active_capture {
+            GUARD_ACTIVE.store(false, Ordering::SeqCst);
+            sanitize_now();
+            return;
+        }
+        GUARD_ACTIVE.store(true, Ordering::SeqCst);
+        sanitize_now();
+        std::thread::spawn(move || {
+            for _ in 0..30 {
+                if GUARD_GEN.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                sanitize_now();
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            if GUARD_GEN.load(Ordering::SeqCst) == gen {
+                GUARD_ACTIVE.store(false, Ordering::SeqCst);
+            }
+        });
+    }
+}
+
+#[cfg(not(windows))]
+mod window_title_sanitizer {
+    pub fn begin_guard() {}
+    pub fn finish_guard(_active_capture: bool) {}
+}
+
 #[tauri::command]
-fn set_app_language(lang: String) -> bool {
+fn begin_screen_share_prompt() -> bool {
+    window_title_sanitizer::begin_guard();
+    true
+}
+
+#[tauri::command]
+fn finish_screen_share_prompt(active_capture: Option<bool>) -> bool {
+    window_title_sanitizer::finish_guard(active_capture.unwrap_or(false));
+    true
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SetLanguageResult {
+    saved: bool,
+    active_lang: String,
+    needs_restart: bool,
+    restarting: bool,
+}
+
+#[tauri::command]
+fn set_app_language(
+    app: AppHandle,
+    lang: String,
+    restart_if_needed: Option<bool>,
+) -> SetLanguageResult {
     let norm = if lang.trim().eq_ignore_ascii_case("en") {
         "en"
     } else {
@@ -1208,7 +1466,39 @@ fn set_app_language(lang: String) -> bool {
         }
         let _ = std::fs::write(path, norm);
     }
-    true
+
+    #[cfg(windows)]
+    apply_webview2_env_locale(norm);
+
+    let active_lang = ACTIVE_WEBVIEW_LANG
+        .get()
+        .cloned()
+        .unwrap_or_else(|| norm.to_string());
+    let needs_restart = cfg!(windows) && active_lang != norm;
+
+    #[cfg(all(windows, not(debug_assertions)))]
+    if needs_restart && restart_if_needed.unwrap_or(false) {
+        let app_handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            platform_cursor::force_restore_os_cursor();
+            app_handle.restart();
+        });
+        return SetLanguageResult {
+            saved: true,
+            active_lang,
+            needs_restart: true,
+            restarting: true,
+        };
+    }
+
+    let _ = (&app, restart_if_needed);
+    SetLanguageResult {
+        saved: true,
+        active_lang,
+        needs_restart,
+        restarting: false,
+    }
 }
 
 fn sha256_hex(input: &[u8]) -> String {
@@ -1458,6 +1748,40 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(TrackerState::default())
+        .setup(|app| {
+            #[allow(unused_mut)]
+            let mut main_builder = WebviewWindowBuilder::new(
+                app,
+                "main",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("Zoomix Studio")
+            .inner_size(1440.0, 900.0)
+            .min_inner_size(1024.0, 700.0)
+            .resizable(true)
+            .fullscreen(false)
+            .center();
+
+            #[cfg(windows)]
+            {
+                let active_lang = ACTIVE_WEBVIEW_LANG
+                    .get()
+                    .map(|s| s.as_str())
+                    .unwrap_or("ar");
+                let args = windows_browser_args_for_lang(active_lang);
+                main_builder = main_builder.additional_browser_args(&args);
+            }
+
+            main_builder.build()?;
+            Ok(())
+        })
+        .on_permission_request(|_webview, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            match kind {
+                PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
+                _ => PermissionResponse::Default,
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             start_cursor_tracker,
             set_cursor_paused,
@@ -1467,6 +1791,8 @@ pub fn run() {
             get_desktop_platform,
             get_hardware_id,
             set_app_language,
+            begin_screen_share_prompt,
+            finish_screen_share_prompt,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" {

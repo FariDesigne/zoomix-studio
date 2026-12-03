@@ -82,10 +82,10 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-[#F7F5F0] border border-[#D3CDC1] dark:bg-[#0E1118] dark:border-[#222733] shadow-2xl overflow-hidden"
+        className="w-full max-w-md rounded-2xl bg-[#F7F5F0] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#344263] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#DDD8CE] dark:border-[#222733]">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#DDD8CE] dark:border-[#2B3650]">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-[#4F6EF7]/15 text-[#3B5BDB] dark:text-[#60A5FA] flex items-center justify-center shrink-0">
               <Keyboard className="w-4 h-4" />
@@ -103,7 +103,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t.closeBtn}
-            className="p-1.5 rounded-lg text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#8E98B0] dark:hover:text-white dark:hover:bg-[#1B202C] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#8E98B0] dark:hover:text-white dark:hover:bg-[#222B42] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -115,7 +115,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             return (
               <div
                 key={actionId}
-                className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#141822] dark:border-[#222733]"
+                className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#1C2438] dark:border-[#313D5B]"
               >
                 <span className="text-xs font-medium text-[#1A1C20] dark:text-[#E2E8F0]">
                   {t.shortcutActionLabels[actionId]}
@@ -127,7 +127,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                   className={`min-w-[84px] px-3 py-1 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                     isListening
                       ? 'bg-[#4F6EF7] text-white border-[#4F6EF7] animate-pulse'
-                      : 'bg-[#F7F5F0] hover:bg-white text-[#1A1C20] border-[#C9C3B8] dark:bg-[#0B0D12] dark:hover:bg-[#1A2030] dark:text-[#F1F3F8] dark:border-[#2C3448]'
+                      : 'bg-[#F7F5F0] hover:bg-white text-[#1A1C20] border-[#C9C3B8] dark:bg-[#0D101A] dark:hover:bg-[#232D45] dark:text-[#F1F3F8] dark:border-[#364466]'
                   }`}
                 >
                   {isListening ? t.shortcutsPressKeyHint : formatShortcutCode(shortcuts[actionId])}
@@ -137,14 +137,14 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           })}
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-[#DDD8CE] bg-[#EAE6DD]/70 dark:border-[#222733] dark:bg-[#0B0D12]/60">
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-[#DDD8CE] bg-[#EAE6DD]/70 dark:border-[#2B3650] dark:bg-[#111624]">
           <button
             type="button"
             onClick={() => {
               setListeningAction(null);
               onUpdateShortcuts({ ...DEFAULT_SHORTCUTS });
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#333740] hover:text-[#1A1C20] bg-[#F7F5F0] hover:bg-white border border-[#D3CDC1] dark:text-[#CBD5E1] dark:hover:text-white dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#333740] hover:text-[#1A1C20] bg-[#F7F5F0] hover:bg-white border border-[#D3CDC1] dark:text-[#CBD5E1] dark:hover:text-white dark:bg-[#1D263B] dark:hover:bg-[#26324E] dark:border-[#38476B] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>{t.shortcutsResetBtn}</span>

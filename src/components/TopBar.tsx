@@ -36,7 +36,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isDark = theme === 'dark';
 
   return (
-    <header className="h-14 border-b border-[#DDD8CE] bg-[#F7F5F0] dark:border-[#222733] dark:bg-[#0E1118] px-5 flex items-center justify-between gap-4 shrink-0 transition-colors duration-150">
+    <header className="h-14 border-b border-[#DDD8CE] bg-[#F7F5F0] dark:border-[#2C3752] dark:bg-[#121725] px-5 flex items-center justify-between gap-4 shrink-0 transition-colors duration-150">
       {/* Brand logo + wordmark + Pro badge */}
       <div className="flex items-center gap-2.5 shrink-0">
         <div className="flex items-center gap-2">
@@ -105,7 +105,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onToggleTheme}
           title={isDark ? t.switchToLightTheme : t.switchToDarkTheme}
           aria-label={isDark ? t.switchToLightTheme : t.switchToDarkTheme}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#333740] hover:text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:hover:text-[#F1F3F8] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#333740] hover:text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:hover:text-[#F1F3F8] dark:bg-[#1C2438] dark:hover:bg-[#242E47] dark:border-[#344263] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           {isDark ? (
             <Sun className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" />
@@ -157,7 +157,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onToggleLang}
-            className="text-xs font-medium text-[#4A4F5A] hover:text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors whitespace-nowrap shrink-0 px-3 py-1.5 cursor-pointer"
+            className="text-xs font-medium text-[#4A4F5A] hover:text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] dark:bg-[#1C2438] dark:hover:bg-[#242E47] dark:border-[#344263] rounded-lg transition-colors whitespace-nowrap shrink-0 px-3 py-1.5 cursor-pointer"
           >
             {t.langSwitch}
           </button>

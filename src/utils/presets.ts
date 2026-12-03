@@ -133,6 +133,7 @@ export const DEFAULT_CURSOR_CONFIG: CursorConfig = {
   spotlightColor: '#FACC15',
   spotlightSize: 28,
   spotlightOpacity: 0.75,
+  clickEffectSpeed: 1.0,
 };
 
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {

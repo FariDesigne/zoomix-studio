@@ -10,6 +10,8 @@ export interface DesktopBridgeApi {
   setCursorTrackerPaused?: (paused: boolean) => Promise<boolean>;
   stopCursorTracker?: () => Promise<boolean>;
   updateOverlayConfig?: (cfg: CursorConfig) => Promise<boolean>;
+  beginScreenSharePrompt?: () => Promise<boolean>;
+  finishScreenSharePrompt?: (activeCapture?: boolean) => Promise<boolean>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -45,5 +47,32 @@ export function initTauriDesktopBridge(): void {
       invoke<boolean>('update_overlay_config', { cursorConfig }),
     getCursorNormalized: () =>
       invoke<{ x: number; y: number; leftDown?: boolean }>('get_cursor_normalized'),
+    beginScreenSharePrompt: () => invoke<boolean>('begin_screen_share_prompt'),
+    finishScreenSharePrompt: (activeCapture?: boolean) =>
+      invoke<boolean>('finish_screen_share_prompt', {
+        activeCapture: Boolean(activeCapture),
+      }),
   };
+}
+
+export interface SetAppLanguageResult {
+  saved: boolean;
+  activeLang: string;
+  needsRestart: boolean;
+  restarting: boolean;
+}
+
+export async function syncTauriAppLanguage(
+  lang: 'ar' | 'en',
+  restartIfNeeded = false
+): Promise<SetAppLanguageResult | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<SetAppLanguageResult>('set_app_language', {
+      lang,
+      restartIfNeeded,
+    });
+  } catch {
+    return null;
+  }
 }

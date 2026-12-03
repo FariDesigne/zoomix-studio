@@ -354,6 +354,14 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       Boolean(selectedSegment) &&
       (isPickingFocus || !isPlaying);
 
+    const effectiveCursorTime =
+      drawable instanceof HTMLVideoElement &&
+      drawable.readyState >= 2 &&
+      !drawable.seeking &&
+      Number.isFinite(drawable.currentTime)
+        ? drawable.currentTime
+        : sourceTime;
+
     renderStudioFrame({
       ctx,
       canvasWidth: dims.width,
@@ -362,7 +370,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       videoWidth: source.width,
       videoHeight: source.height,
       currentTime,
-      cursorTime: sourceTime,
+      cursorTime: effectiveCursorTime,
       zoomSegments,
       clipSegments,
       overlaySegments,
@@ -1338,7 +1346,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       : t.originSample;
 
   return (
-    <div ref={stageShellRef} className="flex flex-col flex-1 min-h-0 bg-[#E8E4DB] dark:bg-[#0B0D12]">
+    <div ref={stageShellRef} className="flex flex-col flex-1 min-h-0 bg-[#E8E4DB] dark:bg-[#07080D]">
       {/* Canvas Stage */}
       <div
         onPointerDown={(e) => {
@@ -1370,7 +1378,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
               onPointerLeave={() => setIsHoveringReticle(false)}
-              className={`block w-full h-full rounded-lg shadow-2xl ring-1 ring-[#D3CDC1] dark:ring-[#222733] touch-none ${
+              className={`block w-full h-full rounded-lg shadow-2xl ring-1 ring-[#D3CDC1] dark:ring-[#2C3752] touch-none ${
                 isPickingFocus
                   ? 'cursor-crosshair ring-2 ring-[#4F6EF7]'
                   : isHoveringReticle
@@ -1403,7 +1411,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               {/* Floating Mini Shape Switcher & Controls */}
               <div
                 onPointerDown={(e) => e.stopPropagation()}
-                className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#F7F5F0]/95 border-[#D3CDC1] dark:bg-[#0E1118]/95 backdrop-blur-sm border dark:border-[#2D3548] shadow-xl whitespace-nowrap z-30 ${
+                className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#F7F5F0]/95 border-[#D3CDC1] dark:bg-[#161D2E]/95 backdrop-blur-sm border dark:border-[#344263] shadow-xl whitespace-nowrap z-30 ${
                   gizmoStyle.placeBarBelow ? 'top-full mt-2' : 'bottom-full mb-2'
                 }`}
               >
@@ -1414,7 +1422,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                   className={`p-1 rounded transition-colors cursor-pointer ${
                     activeSelectedOverlay.shape === 'circle'
                       ? 'bg-[#4F6EF7] text-white'
-                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#1B2130]'
+                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#232D45]'
                   }`}
                 >
                   <Circle className="w-3.5 h-3.5" />
@@ -1426,7 +1434,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                   className={`p-1 rounded transition-colors cursor-pointer ${
                     activeSelectedOverlay.shape === 'square'
                       ? 'bg-[#4F6EF7] text-white'
-                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#1B2130]'
+                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#232D45]'
                   }`}
                 >
                   <Square className="w-3.5 h-3.5" />
@@ -1438,7 +1446,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                   className={`p-1 rounded transition-colors cursor-pointer ${
                     activeSelectedOverlay.shape === 'rectangle'
                       ? 'bg-[#4F6EF7] text-white'
-                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#1B2130]'
+                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#232D45]'
                   }`}
                 >
                   <RectangleHorizontal className="w-3.5 h-3.5" />
@@ -1453,7 +1461,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                           activeSelectedOverlay.blurTarget === 'outside' ? 'inside' : 'outside',
                       })
                     }
-                    className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#22293A] dark:text-[#CBD5E1] dark:border-[#2B3447] cursor-pointer"
+                    className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#1D263B] dark:hover:bg-[#26324E] dark:text-[#CBD5E1] dark:border-[#344263] cursor-pointer"
                   >
                     {activeSelectedOverlay.blurTarget === 'outside'
                       ? t.blurTargetOutside
@@ -1540,7 +1548,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               {/* Floating Mini Shape / Mirror / Delete Bar */}
               <div
                 onPointerDown={(e) => e.stopPropagation()}
-                className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#F7F5F0]/95 border-[#D3CDC1] dark:bg-[#0E1118]/95 backdrop-blur-sm border dark:border-[#2D3548] shadow-xl whitespace-nowrap z-30 ${
+                className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#F7F5F0]/95 border-[#D3CDC1] dark:bg-[#161D2E]/95 backdrop-blur-sm border dark:border-[#344263] shadow-xl whitespace-nowrap z-30 ${
                   mediaGizmoStyle.placeBarBelow ? 'top-full mt-2' : 'bottom-full mb-2'
                 }`}
               >
@@ -1553,7 +1561,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                   className={`p-1 rounded transition-colors cursor-pointer ${
                     isSelectedMediaVisible.shape === 'circle'
                       ? 'bg-[#4F6EF7] text-white'
-                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#1B2130]'
+                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#232D45]'
                   }`}
                 >
                   <Circle className="w-3.5 h-3.5" />
@@ -1567,7 +1575,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                   className={`p-1 rounded transition-colors cursor-pointer ${
                     isSelectedMediaVisible.shape === 'square'
                       ? 'bg-[#4F6EF7] text-white'
-                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#1B2130]'
+                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#232D45]'
                   }`}
                 >
                   <Square className="w-3.5 h-3.5" />
@@ -1581,7 +1589,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                   className={`p-1 rounded transition-colors cursor-pointer ${
                     isSelectedMediaVisible.shape === 'rectangle'
                       ? 'bg-[#4F6EF7] text-white'
-                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#1B2130]'
+                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#232D45]'
                   }`}
                 >
                   <RectangleHorizontal className="w-3.5 h-3.5" />
@@ -1598,7 +1606,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                   className={`p-1 rounded transition-colors cursor-pointer ${
                     isSelectedMediaVisible.mirror
                       ? 'bg-[#4F6EF7] text-white'
-                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#1B2130]'
+                      : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EAE6DD] dark:text-[#98A2B8] dark:hover:text-white dark:hover:bg-[#232D45]'
                   }`}
                 >
                   <FlipHorizontal2 className="w-3.5 h-3.5" />
@@ -1673,7 +1681,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             >
               <div
                 onPointerDown={(e) => e.stopPropagation()}
-                className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#F7F5F0]/95 border-[#D3CDC1] dark:bg-[#0E1118]/95 backdrop-blur-sm border dark:border-[#2D3548] shadow-xl whitespace-nowrap z-30 ${
+                className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#F7F5F0]/95 border-[#D3CDC1] dark:bg-[#161D2E]/95 backdrop-blur-sm border dark:border-[#344263] shadow-xl whitespace-nowrap z-30 ${
                   calloutGizmo.placeBarBelow ? 'top-full mt-2' : 'bottom-full mb-2'
                 }`}
               >
@@ -1741,7 +1749,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                 style={{ left: `${calloutGizmo.midLeftPct}%`, top: `${calloutGizmo.midTopPct}%` }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onDeleteCallout(activeSelectedCallout.id)}
-                className="absolute -translate-x-1/2 -translate-y-1/2 z-30 p-1 rounded-md bg-[#F7F5F0]/95 border border-[#D3CDC1] text-[#B91C1C] dark:bg-[#0E1118]/95 dark:border-[#2D3548] dark:text-[#FCA5A5] shadow-md cursor-pointer"
+                className="absolute -translate-x-1/2 -translate-y-1/2 z-30 p-1 rounded-md bg-[#F7F5F0]/95 border border-[#D3CDC1] text-[#B91C1C] dark:bg-[#161D2E]/95 dark:border-[#344263] dark:text-[#FCA5A5] shadow-md cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -1750,7 +1758,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
 
           {isPickingFocus && (
             <div className="absolute top-3 inset-x-0 flex justify-center pointer-events-none">
-              <div className="bg-[#F7F5F0]/95 border-[#4F6EF7]/60 text-[#1A1C20] dark:bg-[#0E1118]/90 backdrop-blur-sm border dark:text-[#E2E8F0] px-3.5 py-1.5 rounded-lg text-xs font-medium shadow-lg">
+              <div className="bg-[#F7F5F0]/95 border-[#4F6EF7]/60 text-[#1A1C20] dark:bg-[#161D2E]/95 backdrop-blur-sm border dark:text-[#E2E8F0] px-3.5 py-1.5 rounded-lg text-xs font-medium shadow-lg">
                 {t.pickingFocusHint}
               </div>
             </div>
@@ -1760,13 +1768,13 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       </div>
 
       {/* Transport & Quick Action Bar */}
-      <div className="border-t border-[#DDD8CE] bg-[#F7F5F0] dark:border-[#222733] dark:bg-[#0E1118] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="border-t border-[#DDD8CE] bg-[#F7F5F0] dark:border-[#2C3752] dark:bg-[#121725] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 flex-1 min-w-[240px]">
           <button
             type="button"
             onClick={onTogglePlay}
             aria-label={isPlaying ? t.pauseLabel : t.playLabel}
-            className="w-9 h-9 rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:border-transparent dark:bg-[#1B202C] dark:hover:bg-[#252B3B] dark:text-[#F1F3F8] flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+            className="w-9 h-9 rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:border-[#344263] dark:bg-[#1D263B] dark:hover:bg-[#26324E] dark:text-[#F1F3F8] flex items-center justify-center transition-colors shrink-0 cursor-pointer"
           >
             {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
           </button>
@@ -1794,7 +1802,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {/* Speed selector */}
-          <div className="flex items-center bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#141822] dark:border-[#222733] rounded-lg p-0.5">
+          <div className="flex items-center bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg p-0.5">
             {[0.5, 1, 1.5].map((rate) => (
               <button
                 key={rate}
@@ -1802,7 +1810,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                 onClick={() => onChangePlaybackRate(rate)}
                 className={`px-2 py-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer ${
                   playbackRate === rate
-                    ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs font-medium dark:bg-[#252B3B] dark:text-[#F1F3F8]'
+                    ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs font-medium dark:bg-[#242E47] dark:text-[#F1F3F8]'
                     : 'text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#E2E8F0]'
                 }`}
               >
@@ -1817,7 +1825,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               onClick={onToggleMute}
               title={isMuted ? t.unmutePreview : t.mutePreview}
               aria-label={isMuted ? t.unmutePreview : t.mutePreview}
-              className="w-8 h-8 rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] text-[#333740] dark:bg-[#141822] dark:hover:bg-[#1E2432] dark:border-[#222733] dark:text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] text-[#333740] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] dark:text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer"
             >
               {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
@@ -1829,7 +1837,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               onClick={onOpenShortcuts}
               title={t.shortcutsBtn}
               aria-label={t.shortcutsBtn}
-              className="w-8 h-8 rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] text-[#333740] dark:bg-[#141822] dark:hover:bg-[#1E2432] dark:border-[#222733] dark:text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] text-[#333740] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] dark:text-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Keyboard className="w-3.5 h-3.5" />
             </button>
@@ -1843,7 +1851,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
               isFullscreen
                 ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
-                : 'bg-[#EAE6DD] hover:bg-[#DFDAD0] border-[#D3CDC1] text-[#333740] dark:bg-[#141822] dark:hover:bg-[#1E2432] dark:border-[#222733] dark:text-[#CBD5E1]'
+                : 'bg-[#EAE6DD] hover:bg-[#DFDAD0] border-[#D3CDC1] text-[#333740] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] dark:text-[#CBD5E1]'
             }`}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -1856,14 +1864,14 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               isPickingFocus
                 ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
-                : 'bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border-[#D3CDC1] dark:bg-[#141822] dark:hover:bg-[#1E2432] dark:text-[#E2E8F0] dark:border-[#222733]'
+                : 'bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56]'
             }`}
           >
             <Crosshair className="w-3.5 h-3.5" />
             <span>{t.pickFocusPoint}</span>
           </button>
 
-          <span className="hidden xl:inline text-xs text-[#5F6570] dark:text-[#7E889F] font-mono-tabular whitespace-nowrap ps-2 border-s border-[#DDD8CE] dark:border-[#222733]">
+          <span className="hidden xl:inline text-xs text-[#5F6570] dark:text-[#7E889F] font-mono-tabular whitespace-nowrap ps-2 border-s border-[#DDD8CE] dark:border-[#2C3752]">
             {t.sourceMeta(source.width, source.height, originText)}
           </span>
         </div>

@@ -223,23 +223,23 @@ export function drawCursorEffectsOnCanvas(params: {
   cursor: CursorConfig;
   rippleProgress: number | null;
   alpha?: number;
+  zoomScale?: number;
 }): void {
-  const { ctx, cx, cy, scaleToRef, cursor, rippleProgress, alpha = 1 } = params;
+  const { ctx, cx, cy, scaleToRef, cursor, rippleProgress, alpha = 1, zoomScale = 1 } = params;
   if (alpha <= 0.01) return;
 
+  const zoomFactor = 1 + Math.max(0, zoomScale - 1) * 0.45;
+  const effectScale = scaleToRef * zoomFactor;
   const mode: ClickEffectMode = cursor.clickEffectMode || (cursor.showClickRipple ? 'ripple' : 'none');
   const variant: ClickEffectVariant = cursor.clickEffectVariant || 'ring';
-  const baseSize = Math.max(12, cursor.spotlightSize) * scaleToRef;
+  const baseSize = Math.max(12, cursor.spotlightSize) * effectScale;
   const op = Math.max(0.05, Math.min(1, cursor.spotlightOpacity)) * alpha;
   const color = cursor.spotlightColor || '#FACC15';
 
-  // Persistent spotlight / aura when spotlight highlight is enabled or variant is spotlight
-  const shouldDrawPersistentAura =
-    cursor.showSpotlight || (mode !== 'none' && variant === 'spotlight');
-
-  if (shouldDrawPersistentAura) {
+  // Persistent spotlight / aura strictly controlled by cursor.showSpotlight
+  if (cursor.showSpotlight) {
     ctx.save();
-    const auraR = baseSize * (variant === 'spotlight' ? 1.55 : 1.25);
+    const auraR = baseSize * 1.25;
     const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, auraR);
     grad.addColorStop(0, hexToRgba(color, op * 0.48));
     grad.addColorStop(0.6, hexToRgba(color, op * 0.2));
@@ -249,13 +249,11 @@ export function drawCursorEffectsOnCanvas(params: {
     ctx.arc(cx, cy, auraR, 0, Math.PI * 2);
     ctx.fill();
 
-    if (variant !== 'spotlight') {
-      ctx.strokeStyle = hexToRgba(color, Math.min(0.92, op * 0.85));
-      ctx.lineWidth = Math.max(1.3, 1.8 * scaleToRef);
-      ctx.beginPath();
-      ctx.arc(cx, cy, baseSize * 0.42, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = hexToRgba(color, Math.min(0.92, op * 0.85));
+    ctx.lineWidth = Math.max(1.3, 1.8 * scaleToRef);
+    ctx.beginPath();
+    ctx.arc(cx, cy, baseSize * 0.42, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 

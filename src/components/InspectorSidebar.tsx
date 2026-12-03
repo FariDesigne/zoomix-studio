@@ -3,7 +3,6 @@ import {
   ZoomIn,
   Frame,
   Palette,
-  MousePointer,
   Crosshair,
   Copy,
   Trash2,
@@ -36,7 +35,6 @@ import {
   BlurTargetMode,
   CalloutKind,
   CalloutLayer,
-  CursorConfig,
   EasingType,
   FrameConfig,
   InspectorTab,
@@ -52,9 +50,9 @@ import {
   ZoomTransitionType,
 } from '../types/studio';
 import { TransitionSlotSelection } from './TimelineEditor';
-import { CursorStudioPanel } from './CursorStudioPanel';
 import { ZOOM_3D_PRESET_DEFAULTS } from '../utils/easing';
 import { GRADIENT_PRESETS, SOLID_COLOR_SWATCHES } from '../utils/presets';
+import { getClipTransitionBounds } from '../utils/timelineClips';
 import { playWhooshSoundEffect, preloadCustomWhoosh } from '../utils/whooshSound';
 
 interface InspectorSidebarProps {
@@ -64,6 +62,7 @@ interface InspectorSidebarProps {
   onChangeTab: (tab: InspectorTab) => void;
   duration: number;
   currentTime: number;
+  isPlaying?: boolean;
   sourceWidth: number;
   sourceHeight: number;
   clipSegments: VideoClipSegment[];
@@ -90,8 +89,6 @@ interface InspectorSidebarProps {
   background: BackgroundConfig;
   onUpdateBackground: (patch: Partial<BackgroundConfig>) => void;
   onUploadBgImage: (file: File) => void;
-  cursor: CursorConfig;
-  onUpdateCursor: (patch: Partial<CursorConfig>) => void;
   cursorTrackCount: number;
   selectedOverlay: OverlayEffectSegment | null;
   onUpdateOverlay: (id: string, patch: Partial<OverlayEffectSegment>) => void;
@@ -188,7 +185,7 @@ const NumericTimeInput: React.FC<{
           (e.currentTarget as HTMLInputElement).blur();
         }
       }}
-      className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#141822] dark:border-[#252B3B] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7]"
+      className="w-full px-3 py-1.5 text-xs font-mono-tabular bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7]"
     />
   );
 };
@@ -200,6 +197,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   onChangeTab,
   duration,
   currentTime,
+  isPlaying = false,
   sourceWidth,
   sourceHeight,
   clipSegments,
@@ -221,8 +219,6 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   background,
   onUpdateBackground,
   onUploadBgImage,
-  cursor,
-  onUpdateCursor,
   cursorTrackCount,
   selectedOverlay,
   onUpdateOverlay,
@@ -270,6 +266,26 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
     }
   };
 
+  const ensureTransitionPreviewVisible = (
+    clipId: string,
+    edge: 'in' | 'out',
+    nextDuration: number
+  ) => {
+    if (isPlaying) return;
+    const bounds = getClipTransitionBounds(clipSegments, clipId, edge, nextDuration);
+    const nearAnchor = Math.abs(currentTime - bounds.anchorTime) < 0.03;
+    const outsideActiveWindow =
+      currentTime < bounds.startTime + 0.02 || currentTime > bounds.endTime - 0.02;
+    if (nearAnchor || outsideActiveWindow) {
+      const previewTime = bounds.isSeam
+        ? Math.max(0, Math.min(duration, bounds.anchorTime - bounds.effectiveDuration * 0.18))
+        : edge === 'out'
+        ? Math.max(0, Math.min(duration, bounds.endTime - bounds.effectiveDuration * 0.35))
+        : Math.max(0, Math.min(duration, bounds.startTime + bounds.effectiveDuration * 0.35));
+      onSeek(Number(previewTime.toFixed(2)));
+    }
+  };
+
   const handleSwitchOverlayShape = (seg: OverlayEffectSegment, nextShape: OverlayShapeType) => {
     ensureSegmentPreviewVisible(seg);
     if (seg.shape === nextShape) return;
@@ -303,7 +319,6 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
     { id: 'audio', label: t.tabAudio, icon: <Music className="w-3.5 h-3.5" /> },
     { id: 'frame', label: t.tabFrame, icon: <Frame className="w-3.5 h-3.5" /> },
     { id: 'background', label: t.tabBackground, icon: <Palette className="w-3.5 h-3.5" /> },
-    { id: 'cursor', label: t.tabCursor, icon: <MousePointer className="w-3.5 h-3.5" /> },
   ];
 
   const aspectRatios: { id: AspectRatioPreset; label: string }[] = [
@@ -338,11 +353,20 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
         ? selectedTransitionClip.transitionOut
         : selectedTransitionClip.transitionIn) || { type: 'none', duration: 0.55 }
     : { type: 'none', duration: 0.55 };
+  const activeTransitionBounds =
+    selectedTransition && selectedTransitionClip
+      ? getClipTransitionBounds(
+          clipSegments,
+          selectedTransition.clipId,
+          selectedTransition.edge,
+          activeTransitionConfig.duration ?? 0.55
+        )
+      : null;
 
   return (
-    <aside className="w-full lg:w-[340px] border-t lg:border-t-0 lg:border-s border-[#DDD8CE] bg-[#F7F5F0] dark:border-[#222733] dark:bg-[#0E1118] flex flex-col shrink-0 min-h-0">
+    <aside className="w-full lg:w-[340px] border-t lg:border-t-0 lg:border-s border-[#DDD8CE] bg-[#F7F5F0] dark:border-[#2C3752] dark:bg-[#121725] flex flex-col shrink-0 min-h-0">
       {/* Tab Bar */}
-      <div className="grid grid-cols-7 border-b border-[#DDD8CE] p-1.5 gap-0.5 bg-[#EAE6DD] dark:border-[#222733] dark:bg-[#0B0D12] shrink-0">
+      <div className="grid grid-cols-6 border-b border-[#DDD8CE] p-1.5 gap-0.5 bg-[#EAE6DD] dark:border-[#2C3752] dark:bg-[#0D101A] shrink-0">
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
           return (
@@ -352,8 +376,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
               onClick={() => onChangeTab(tab.id)}
               className={`flex flex-col items-center justify-center gap-1 py-2 px-0.5 rounded-md text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 active
-                  ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1B202C] dark:text-[#F1F3F8]'
-                  : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EFECE6]/70 dark:text-[#7E889F] dark:hover:text-[#CBD5E1] dark:hover:bg-[#131720]'
+                  ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1D263B] dark:text-[#F1F3F8]'
+                  : 'text-[#5F6570] hover:text-[#1A1C20] hover:bg-[#EFECE6]/70 dark:text-[#7E889F] dark:hover:text-[#CBD5E1] dark:hover:bg-[#161D2E]'
               }`}
             >
               {tab.icon}
@@ -367,116 +391,19 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       <div className="flex-1 overflow-y-auto p-5 space-y-6">
         {activeTab === 'zoom' && (
           <>
-            {selectedTransition && selectedTransitionClip && (
-              <div className="p-3.5 rounded-xl bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#141822] dark:border-[#252B3B] space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Sparkles className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7] shrink-0" />
-                    <span className="text-xs font-semibold text-[#1A1C20] dark:text-[#F1F3F8] truncate">
-                      {selectedTransition.seamIndex !== undefined
-                        ? t.zoomTransitionSeamLabel(selectedTransition.seamIndex)
-                        : selectedTransition.edge === 'out'
-                        ? t.zoomTransitionOutroLabel
-                        : t.zoomTransitionIntroLabel}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectTransition(null)}
-                    aria-label={t.closeBtn}
-                    className="p-1 rounded text-[#5F6570] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  {transitionTypes.map((item) => {
-                    const active = activeTransitionConfig.type === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() =>
-                          onUpdateTransition(selectedTransition.clipId, selectedTransition.edge, {
-                            type: item.id,
-                            duration: activeTransitionConfig.duration || 0.55,
-                          })
-                        }
-                        className={`px-2 py-2 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer truncate ${
-                          active
-                            ? 'bg-[#4F6EF7] border-[#4F6EF7] text-white font-semibold'
-                            : 'bg-[#F7F5F0] border-[#D3CDC1] text-[#333740] hover:border-[#9CA3AF] dark:bg-[#0B0D12] dark:border-[#252B3B] dark:text-[#CBD5E1] dark:hover:border-[#353E54]'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {activeTransitionConfig.type !== 'none' && (
-                  <div className="space-y-2 pt-2 border-t border-[#D3CDC1] dark:border-[#222733]">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#333740] dark:text-[#CBD5E1]">
-                        {t.zoomTransitionDurationLabel}
-                      </span>
-                      <span className="font-mono-tabular text-[#3B5BDB] dark:text-[#4F6EF7] font-semibold">
-                        {activeTransitionConfig.duration.toFixed(2)}s
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.25}
-                      max={1.5}
-                      step={0.05}
-                      dir="ltr"
-                      value={activeTransitionConfig.duration}
-                      onChange={(e) =>
-                        onUpdateTransition(selectedTransition.clipId, selectedTransition.edge, {
-                          type: activeTransitionConfig.type,
-                          duration: parseFloat(e.target.value),
-                        })
-                      }
-                      className="studio-slider w-full"
-                    />
-                  </div>
-                )}
-
-                {activeTransitionConfig.type !== 'none' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateTransition(selectedTransition.clipId, selectedTransition.edge, {
-                        type: 'none',
-                        duration: activeTransitionConfig.duration,
-                      })
-                    }
-                    className="w-full py-1.5 text-[11px] font-medium text-[#B91C1C] bg-[#FEE2E2] hover:bg-[#FECACA] border border-[#FCA5A5] dark:text-[#FCA5A5] dark:bg-[#1D151A] dark:hover:bg-[#2A1B22] dark:border-[#3F2028] rounded-lg transition-colors cursor-pointer"
-                  >
-                    {t.zoomTransitionClearBtn}
-                  </button>
-                )}
-              </div>
-            )}
-
             {!selectedSegment ? (
               <div className="py-5 text-center space-y-4">
-                {!selectedTransition && (
-                  <>
-                    <div className="w-10 h-10 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] text-[#5F6570] dark:bg-[#161B26] dark:border-[#252B3B] flex items-center justify-center mx-auto dark:text-[#7E889F]">
-                      <ZoomIn className="w-5 h-5" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <h4 className="text-sm font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">
-                        {t.noSegmentSelectedTitle}
-                      </h4>
-                      <p className="text-xs text-[#5F6570] dark:text-[#7E889F] leading-relaxed">
-                        {t.noSegmentSelectedBody}
-                      </p>
-                    </div>
-                  </>
-                )}
+                <div className="w-10 h-10 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] text-[#5F6570] dark:bg-[#161D2E] dark:border-[#2E3A56] flex items-center justify-center mx-auto dark:text-[#7E889F]">
+                  <ZoomIn className="w-5 h-5" />
+                </div>
+                <div className="space-y-1.5">
+                  <h4 className="text-sm font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">
+                    {t.noSegmentSelectedTitle}
+                  </h4>
+                  <p className="text-xs text-[#5F6570] dark:text-[#7E889F] leading-relaxed">
+                    {t.noSegmentSelectedBody}
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={onAddZoom}
@@ -484,68 +411,6 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 >
                   {t.addZoomHere}
                 </button>
-
-                {clipSegments.length > 0 && (
-                  <div className="pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230] text-start space-y-2">
-                    <span className="flex items-center gap-1.5 text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
-                      <Sparkles className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7]" />
-                      <span>{t.zoomTransitionTitle}</span>
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectTransition({ clipId: clipSegments[0].id, edge: 'in' })
-                        }
-                        className={`px-2.5 py-1.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
-                          clipSegments[0].transitionIn &&
-                          clipSegments[0].transitionIn.type !== 'none'
-                            ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#3B5BDB] dark:text-[#93C5FD]'
-                            : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] dark:bg-[#141822] dark:border-[#252B3B] dark:text-[#CBD5E1]'
-                        }`}
-                      >
-                        {t.zoomTransitionIntroLabel}
-                      </button>
-                      {clipSegments.slice(1).map((clip, idx) => (
-                        <button
-                          key={`btn-seam-${clip.id}`}
-                          type="button"
-                          onClick={() =>
-                            onSelectTransition({
-                              clipId: clip.id,
-                              edge: 'in',
-                              seamIndex: idx + 1,
-                            })
-                          }
-                          className={`px-2.5 py-1.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
-                            clip.transitionIn && clip.transitionIn.type !== 'none'
-                              ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#3B5BDB] dark:text-[#93C5FD]'
-                              : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] dark:bg-[#141822] dark:border-[#252B3B] dark:text-[#CBD5E1]'
-                          }`}
-                        >
-                          {t.zoomTransitionSeamLabel(idx + 1)}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectTransition({
-                            clipId: clipSegments[clipSegments.length - 1].id,
-                            edge: 'out',
-                          })
-                        }
-                        className={`px-2.5 py-1.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
-                          clipSegments[clipSegments.length - 1].transitionOut &&
-                          clipSegments[clipSegments.length - 1].transitionOut?.type !== 'none'
-                            ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#3B5BDB] dark:text-[#93C5FD]'
-                            : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] dark:bg-[#141822] dark:border-[#252B3B] dark:text-[#CBD5E1]'
-                        }`}
-                      >
-                        {t.zoomTransitionOutroLabel}
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             ) : (
               <div className="space-y-5">
@@ -572,7 +437,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </div>
 
                 {/* Timing Start / End */}
-                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <label className="space-y-1.5">
                     <span className="block text-xs text-[#5F6570] dark:text-[#98A2B8]">{t.startTimeLabel}</span>
                     <NumericTimeInput
@@ -599,7 +464,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </div>
 
                 {/* Transition Smoothness */}
-                <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">{t.transitionLabel}</span>
                     <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
@@ -632,7 +497,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     onChange={(e) =>
                       onUpdateSegment(selectedSegment.id, { easing: e.target.value as EasingType })
                     }
-                    className="w-full px-3 py-2 text-xs bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#141822] dark:border-[#252B3B] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
+                    className="w-full px-3 py-2 text-xs bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
                   >
                     {easings.map((item) => (
                       <option key={item.id} value={item.id}>
@@ -682,7 +547,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   };
 
                   return (
-                    <div className="space-y-2.5 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                    <div className="space-y-2.5 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                           <Volume2 className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7]" />
@@ -725,7 +590,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-4 gap-1 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+                      <div className="grid grid-cols-4 gap-1 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                         {whooshOptions.map((opt) => {
                           const selected = activeWhoosh === opt.id;
                           return (
@@ -749,7 +614,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                               className={`py-1.5 px-1 text-[11px] rounded-md transition-colors cursor-pointer whitespace-nowrap truncate ${
                                 selected
                                   ? opt.id === 'none'
-                                    ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1B202C] dark:text-[#F1F3F8] font-medium'
+                                    ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1D263B] dark:text-[#F1F3F8] font-medium'
                                     : 'bg-[#4F6EF7] text-white font-semibold'
                                   : 'text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#CBD5E1]'
                               }`}
@@ -803,7 +668,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                           className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] transition-colors ${
                             activeWhoosh === 'custom'
                               ? 'bg-[#4F6EF7]/12 border-[#4F6EF7] text-[#1A1C20] dark:bg-[#17213A] dark:text-[#F1F3F8]'
-                              : 'bg-[#EAE6DD]/75 border-[#D3CDC1] text-[#333740] dark:bg-[#0E1119] dark:border-[#252B3B] dark:text-[#CBD5E1]'
+                              : 'bg-[#EAE6DD]/75 border-[#D3CDC1] text-[#333740] dark:bg-[#0D101A] dark:border-[#2B354E] dark:text-[#CBD5E1]'
                           }`}
                         >
                           <button
@@ -834,7 +699,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                             <button
                               type="button"
                               onClick={() => whooshFileRef.current?.click()}
-                              className="px-1.5 py-0.5 rounded bg-[#F7F5F0] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#22293A] dark:border-[#2C3345] text-[10px] font-medium cursor-pointer"
+                              className="px-1.5 py-0.5 rounded bg-[#F7F5F0] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] text-[10px] font-medium cursor-pointer"
                             >
                               {t.whooshReplaceCustomBtn}
                             </button>
@@ -859,7 +724,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         <button
                           type="button"
                           onClick={() => whooshFileRef.current?.click()}
-                          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-dashed border-[#C9C3B6] hover:border-[#4F6EF7] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#2C3345] dark:hover:border-[#4F6EF7] dark:bg-[#0D1017] dark:hover:bg-[#141822] text-[11px] font-medium text-[#333740] dark:text-[#CBD5E1] transition-colors cursor-pointer"
+                          className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-dashed border-[#C9C3B6] hover:border-[#4F6EF7] bg-[#EFECE6]/70 hover:bg-[#EAE6DD] dark:border-[#2E3A56] dark:hover:border-[#4F6EF7] dark:bg-[#0D101A] dark:hover:bg-[#161D2E] text-[11px] font-medium text-[#333740] dark:text-[#CBD5E1] transition-colors cursor-pointer"
                         >
                           <Upload className="w-3.5 h-3.5 text-[#4F6EF7]" />
                           <span>{t.whooshAddCustomBtn}</span>
@@ -870,7 +735,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 })()}
 
                 {/* Focal Coordinates */}
-                <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                       {t.focusPositionLabel}
@@ -896,7 +761,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     className={`w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                       isPickingFocus
                         ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
-                        : 'bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:text-[#E2E8F0] dark:border-[#262E40]'
+                        : 'bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56]'
                     }`}
                   >
                     <Crosshair className="w-3.5 h-3.5" />
@@ -928,12 +793,12 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         followCursor: false,
                       });
                     }}
-                    className="relative aspect-video w-full rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#090B10] dark:border-[#252B3B] overflow-hidden cursor-crosshair select-none touch-none"
+                    className="relative aspect-video w-full rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#080A10] dark:border-[#2B354E] overflow-hidden cursor-crosshair select-none touch-none"
                   >
                     {/* Subtle alignment grid */}
                     <div className="absolute inset-0 pointer-events-none">
-                      <div className="absolute left-1/2 top-0 bottom-0 w-px bg-[#D3CDC1] dark:bg-[#1E2432]" />
-                      <div className="absolute top-1/2 left-0 right-0 h-px bg-[#D3CDC1] dark:bg-[#1E2432]" />
+                      <div className="absolute left-1/2 top-0 bottom-0 w-px bg-[#D3CDC1] dark:bg-[#232D45]" />
+                      <div className="absolute top-1/2 left-0 right-0 h-px bg-[#D3CDC1] dark:bg-[#232D45]" />
                     </div>
 
                     {/* Zoom viewport preview box */}
@@ -958,8 +823,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                             }`}
                           />
                           {isAutoFollowing && (
-                            <div className="absolute inset-0 flex items-center justify-center bg-[#EFECE6]/55 dark:bg-[#090B10]/45 pointer-events-none px-2">
-                              <span className="text-[10px] font-medium text-[#1A1C20] bg-[#F7F5F0]/95 border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#141822]/90 dark:border-[#2A3142] rounded px-2 py-0.5 text-center">
+                            <div className="absolute inset-0 flex items-center justify-center bg-[#EFECE6]/55 dark:bg-[#080A10]/55 pointer-events-none px-2">
+                              <span className="text-[10px] font-medium text-[#1A1C20] bg-[#F7F5F0]/95 border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#161D2E]/95 dark:border-[#344263] rounded px-2 py-0.5 text-center">
                                 {t.focusFollowingCursorHint}
                               </span>
                             </div>
@@ -1061,7 +926,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   ];
 
                   return (
-                    <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                    <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                           <Box className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7]" />
@@ -1111,7 +976,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                               className={`px-2.5 py-2 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap truncate ${
                                 isSelected
                                   ? 'bg-[#4F6EF7]/18 border-[#4F6EF7] text-[#1A1C20] dark:text-[#F1F3F8]'
-                                  : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#4A4F5A] hover:text-[#1A1C20] hover:border-[#9CA3AF] dark:bg-[#141822] dark:border-[#252B3B] dark:text-[#98A2B8] dark:hover:text-[#E2E8F0] dark:hover:border-[#353E54]'
+                                  : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#4A4F5A] hover:text-[#1A1C20] hover:border-[#9CA3AF] dark:bg-[#161D2E] dark:border-[#2E3A56] dark:text-[#98A2B8] dark:hover:text-[#E2E8F0] dark:hover:border-[#3D4C6E]'
                               }`}
                             >
                               {item.label}
@@ -1121,7 +986,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                       </div>
 
                       {activePreset !== 'flat' && (
-                        <div className="space-y-3 pt-2 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#1E2330] rounded-lg p-3">
+                        <div className="space-y-3 pt-2 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg p-3">
                           <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1">
                               <div className="flex justify-between text-[11px] text-[#5F6570] dark:text-[#98A2B8]">
@@ -1240,7 +1105,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                             </div>
                           </div>
 
-                          <div className="space-y-2.5 pt-2 border-t border-[#D3CDC1] dark:border-[#1A1F2D]">
+                          <div className="space-y-2.5 pt-2 border-t border-[#D3CDC1] dark:border-[#27314A]">
                             <div className="space-y-1">
                               <div className="flex justify-between text-[11px] text-[#5F6570] dark:text-[#98A2B8]">
                                 <span>{t.zoomCardScaleLabel}</span>
@@ -1338,11 +1203,11 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 })()}
 
                 {/* Actions */}
-                <div className="flex items-center gap-2 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="flex items-center gap-2 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <button
                     type="button"
                     onClick={() => onDuplicateSegment(selectedSegment.id)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] rounded-lg transition-colors cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>{t.duplicateSegment}</span>
@@ -1363,9 +1228,122 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
         {activeTab === 'effects' && (
           <>
-            {!selectedOverlay && !selectedCallout ? (
+            {selectedTransition && selectedTransitionClip && (
+              <div className="p-3.5 rounded-xl bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#2E3A56] space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7] shrink-0" />
+                    <span className="text-xs font-semibold text-[#1A1C20] dark:text-[#F1F3F8] truncate">
+                      {selectedTransition.seamIndex !== undefined
+                        ? t.zoomTransitionSeamLabel(selectedTransition.seamIndex)
+                        : selectedTransition.edge === 'out'
+                        ? t.zoomTransitionOutroLabel
+                        : t.zoomTransitionIntroLabel}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTransition(null)}
+                    aria-label={t.closeBtn}
+                    className="p-1 rounded text-[#5F6570] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {transitionTypes.map((item) => {
+                    const active = activeTransitionConfig.type === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          const nextDur =
+                            activeTransitionBounds?.effectiveDuration ??
+                            activeTransitionConfig.duration ??
+                            0.55;
+                          if (item.id !== 'none') {
+                            ensureTransitionPreviewVisible(
+                              selectedTransition.clipId,
+                              selectedTransition.edge,
+                              nextDur
+                            );
+                          }
+                          onUpdateTransition(selectedTransition.clipId, selectedTransition.edge, {
+                            type: item.id,
+                            duration: nextDur,
+                          });
+                        }}
+                        className={`px-2 py-2 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer truncate ${
+                          active
+                            ? 'bg-[#4F6EF7] border-[#4F6EF7] text-white font-semibold'
+                            : 'bg-[#F7F5F0] border-[#D3CDC1] text-[#333740] hover:border-[#9CA3AF] dark:bg-[#0D101A] dark:border-[#2B354E] dark:text-[#CBD5E1] dark:hover:border-[#3D4C6E]'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeTransitionConfig.type !== 'none' && activeTransitionBounds && (
+                  <div className="space-y-2 pt-2 border-t border-[#D3CDC1] dark:border-[#27314A]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#333740] dark:text-[#CBD5E1]">
+                        {t.zoomTransitionDurationLabel}
+                      </span>
+                      <span className="font-mono-tabular text-[#3B5BDB] dark:text-[#4F6EF7] font-semibold">
+                        {activeTransitionBounds.effectiveDuration.toFixed(2)}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={activeTransitionBounds.minDuration}
+                      max={activeTransitionBounds.maxDuration}
+                      step={0.05}
+                      dir="ltr"
+                      value={activeTransitionBounds.effectiveDuration}
+                      onChange={(e) => {
+                        const nextDur = parseFloat(e.target.value);
+                        ensureTransitionPreviewVisible(
+                          selectedTransition.clipId,
+                          selectedTransition.edge,
+                          nextDur
+                        );
+                        onUpdateTransition(selectedTransition.clipId, selectedTransition.edge, {
+                          type: activeTransitionConfig.type,
+                          duration: nextDur,
+                        });
+                      }}
+                      className="studio-slider w-full"
+                    />
+                  </div>
+                )}
+
+                {activeTransitionConfig.type !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateTransition(selectedTransition.clipId, selectedTransition.edge, {
+                        type: 'none',
+                        duration:
+                          activeTransitionBounds?.effectiveDuration ??
+                          activeTransitionConfig.duration ??
+                          0.55,
+                      })
+                    }
+                    className="w-full py-1.5 text-[11px] font-medium text-[#B91C1C] bg-[#FEE2E2] hover:bg-[#FECACA] border border-[#FCA5A5] dark:text-[#FCA5A5] dark:bg-[#1D151A] dark:hover:bg-[#2A1B22] dark:border-[#3F2028] rounded-lg transition-colors cursor-pointer"
+                  >
+                    {t.zoomTransitionClearBtn}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!selectedOverlay && !selectedCallout && !selectedTransition && (
               <div className="py-5 text-center space-y-4">
-                <div className="w-10 h-10 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] text-[#5F6570] dark:bg-[#161B26] dark:border-[#252B3B] flex items-center justify-center mx-auto dark:text-[#7E889F]">
+                <div className="w-10 h-10 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] text-[#5F6570] dark:bg-[#161D2E] dark:border-[#2E3A56] flex items-center justify-center mx-auto dark:text-[#7E889F]">
                   <Sparkles className="w-5 h-5" />
                 </div>
                 <div className="space-y-1.5">
@@ -1392,7 +1370,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     {t.addBlurBtn}
                   </button>
                 </div>
-                <div className="pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230] space-y-2">
+                <div className="pt-3 border-t border-[#E5E0D6] dark:border-[#27314A] space-y-2">
                   <span className="block text-[11px] font-medium text-[#5F6570] dark:text-[#98A2B8]">
                     {t.calloutTrackLabel}
                   </span>
@@ -1400,7 +1378,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => onAddCallout('text')}
-                      className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:text-[#E2E8F0] dark:border-[#252B3B] transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56] transition-colors cursor-pointer"
                     >
                       <Type className="w-3.5 h-3.5 text-[#7C3AED] dark:text-[#C084FC]" />
                       <span>{t.addCalloutTextBtn}</span>
@@ -1408,7 +1386,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => onAddCallout('arrow')}
-                      className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:text-[#E2E8F0] dark:border-[#252B3B] transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56] transition-colors cursor-pointer"
                     >
                       <ArrowUpRight className="w-3.5 h-3.5 text-[#7C3AED] dark:text-[#C084FC]" />
                       <span>{t.addCalloutArrowBtn}</span>
@@ -1416,7 +1394,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => onAddCallout('box')}
-                      className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:text-[#E2E8F0] dark:border-[#252B3B] transition-colors cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56] transition-colors cursor-pointer"
                     >
                       <Square className="w-3.5 h-3.5 text-[#7C3AED] dark:text-[#C084FC]" />
                       <span>{t.addCalloutBoxBtn}</span>
@@ -1424,9 +1402,73 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   </div>
                 </div>
               </div>
-            ) : selectedCallout ? (
+            )}
+
+            {!selectedOverlay && !selectedCallout && clipSegments.length > 0 && (
+              <div className="pt-4 border-t border-[#E5E0D6] dark:border-[#27314A] text-start space-y-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7]" />
+                  <span>{t.zoomTransitionTitle}</span>
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectTransition({ clipId: clipSegments[0].id, edge: 'in' })
+                    }
+                    className={`px-2.5 py-1.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
+                      clipSegments[0].transitionIn &&
+                      clipSegments[0].transitionIn.type !== 'none'
+                        ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#3B5BDB] dark:text-[#93C5FD]'
+                        : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] dark:bg-[#161D2E] dark:border-[#2E3A56] dark:text-[#CBD5E1]'
+                    }`}
+                  >
+                    {t.zoomTransitionIntroLabel}
+                  </button>
+                  {clipSegments.slice(1).map((clip, idx) => (
+                    <button
+                      key={`btn-seam-${clip.id}`}
+                      type="button"
+                      onClick={() =>
+                        onSelectTransition({
+                          clipId: clip.id,
+                          edge: 'in',
+                          seamIndex: idx + 1,
+                        })
+                      }
+                      className={`px-2.5 py-1.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
+                        clip.transitionIn && clip.transitionIn.type !== 'none'
+                          ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#3B5BDB] dark:text-[#93C5FD]'
+                          : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] dark:bg-[#161D2E] dark:border-[#2E3A56] dark:text-[#CBD5E1]'
+                      }`}
+                    >
+                      {t.zoomTransitionSeamLabel(idx + 1)}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectTransition({
+                        clipId: clipSegments[clipSegments.length - 1].id,
+                        edge: 'out',
+                      })
+                    }
+                    className={`px-2.5 py-1.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
+                      clipSegments[clipSegments.length - 1].transitionOut &&
+                      clipSegments[clipSegments.length - 1].transitionOut?.type !== 'none'
+                        ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#3B5BDB] dark:text-[#93C5FD]'
+                        : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] dark:bg-[#161D2E] dark:border-[#2E3A56] dark:text-[#CBD5E1]'
+                    }`}
+                  >
+                    {t.zoomTransitionOutroLabel}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {selectedCallout ? (
               <div className="space-y-5">
-                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#141822] dark:border-[#252B3B]">
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#2E3A56]">
                   <span className="text-xs font-semibold text-[#6D28D9] dark:text-[#C084FC]">
                     {selectedCallout.kind === 'text'
                       ? t.calloutTextTag
@@ -1454,12 +1496,12 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     placeholder={
                       selectedCallout.kind === 'text' ? t.calloutTextTag : t.calloutTextLabel
                     }
-                    className="w-full px-3 py-2 text-xs bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#141822] dark:border-[#252B3B] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7]"
+                    className="w-full px-3 py-2 text-xs bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7]"
                   />
                 </label>
 
                 {/* Timing Start / End */}
-                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <label className="space-y-1.5">
                     <span className="block text-xs text-[#5F6570] dark:text-[#98A2B8]">
                       {t.startTimeLabel}
@@ -1491,7 +1533,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
                 {/* Font Size (for text or labeled box) */}
                 {(selectedCallout.kind === 'text' || Boolean(selectedCallout.text?.trim())) && (
-                  <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                  <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#27314A]">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">
                         {t.calloutFontSizeLabel}
@@ -1519,8 +1561,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 )}
 
                 {/* Colors */}
-                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230]">
-                  <label className="flex items-center justify-between gap-2 bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#141822] dark:border-[#252B3B] rounded-lg px-2.5 py-2 cursor-pointer">
+                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#E5E0D6] dark:border-[#27314A]">
+                  <label className="flex items-center justify-between gap-2 bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#2E3A56] rounded-lg px-2.5 py-2 cursor-pointer">
                     <span className="text-[11px] text-[#333740] dark:text-[#CBD5E1] truncate">
                       {t.calloutTextColorLabel}
                     </span>
@@ -1535,7 +1577,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     />
                   </label>
 
-                  <label className="flex items-center justify-between gap-2 bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#141822] dark:border-[#252B3B] rounded-lg px-2.5 py-2 cursor-pointer">
+                  <label className="flex items-center justify-between gap-2 bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#2E3A56] rounded-lg px-2.5 py-2 cursor-pointer">
                     <span className="text-[11px] text-[#333740] dark:text-[#CBD5E1] truncate">
                       {t.calloutBgColorLabel}
                     </span>
@@ -1663,11 +1705,11 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center gap-2 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="flex items-center gap-2 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <button
                     type="button"
                     onClick={() => onDuplicateCallout(selectedCallout.id)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] rounded-lg transition-colors cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>{t.duplicateSegment}</span>
@@ -1685,7 +1727,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             ) : selectedOverlay ? (
               <div className="space-y-5">
                 {/* Effect Type & Canvas Drag Tip */}
-                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#141822] dark:border-[#252B3B]">
+                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#2E3A56]">
                   <span className="text-xs font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">
                     {selectedOverlay.kind === 'spotlight'
                       ? t.spotlightTrackLabel
@@ -1699,7 +1741,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                     {t.effectShapeLabel}
                   </span>
-                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                     {(
                       [
                         { id: 'circle', label: t.shapeCircle, icon: <Circle className="w-3.5 h-3.5" /> },
@@ -1737,7 +1779,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                       {t.blurTargetLabel}
                     </span>
-                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                       {(
                         [
                           { id: 'inside', label: t.blurTargetInside },
@@ -1768,7 +1810,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 )}
 
                 {/* Timing Start / End */}
-                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <label className="space-y-1.5">
                     <span className="block text-xs text-[#5F6570] dark:text-[#98A2B8]">{t.startTimeLabel}</span>
                     <NumericTimeInput
@@ -1795,7 +1837,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </div>
 
                 {/* Intensity Slider (Dimming for Spotlight / Blur radius for Blur) */}
-                <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">
                       {selectedOverlay.kind === 'spotlight'
@@ -1902,11 +1944,11 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center gap-2 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="flex items-center gap-2 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <button
                     type="button"
                     onClick={() => onDuplicateOverlay(selectedOverlay.id)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] rounded-lg transition-colors cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>{t.duplicateSegment}</span>
@@ -1975,7 +2017,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => mediaImageInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:text-[#E2E8F0] dark:border-[#252B3B] transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <ImageIcon className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#38BDF8] shrink-0" />
                   <span className="truncate">{t.mediaOverlayAddImage}</span>
@@ -1984,7 +2026,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => mediaVideoInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:text-[#E2E8F0] dark:border-[#252B3B] transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1 py-2 px-1.5 text-[11px] font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Video className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
                   <span className="truncate">{t.mediaOverlayAddVideo}</span>
@@ -2023,7 +2065,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
             {/* Layers List */}
             {mediaOverlays.length === 0 ? (
-              <div className="py-5 px-3 rounded-xl bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#1E2330] text-center space-y-1.5">
+              <div className="py-5 px-3 rounded-xl bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] text-center space-y-1.5">
                 <p className="text-xs font-semibold text-[#333740] dark:text-[#CBD5E1]">
                   {t.mediaOverlayEmptyTitle}
                 </p>
@@ -2032,7 +2074,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+              <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#27314A]">
                 <span className="block text-[11px] font-medium text-[#5F6570] dark:text-[#98A2B8]">
                   {t.mediaOverlayLayersLabel}
                 </span>
@@ -2052,11 +2094,11 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
                           active
                             ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#1A1C20] dark:text-[#F1F3F8]'
-                            : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] hover:border-[#9CA3AF] dark:bg-[#141822] dark:border-[#252B3B] dark:text-[#CBD5E1] dark:hover:border-[#353E54]'
+                            : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] hover:border-[#9CA3AF] dark:bg-[#161D2E] dark:border-[#2E3A56] dark:text-[#CBD5E1] dark:hover:border-[#3D4C6E]'
                         }`}
                       >
                         <div className="min-w-0 flex items-center gap-2">
-                          <span className="px-1.5 py-0.5 text-[9px] font-semibold rounded bg-[#F7F5F0] text-[#5F6570] border border-[#D3CDC1] dark:bg-[#0B0D12] dark:text-[#98A2B8] dark:border-[#252B3B] shrink-0">
+                          <span className="px-1.5 py-0.5 text-[9px] font-semibold rounded bg-[#F7F5F0] text-[#5F6570] border border-[#D3CDC1] dark:bg-[#0D101A] dark:text-[#98A2B8] dark:border-[#2B354E] shrink-0">
                             {tag}
                           </span>
                           <span className="truncate font-medium">{layer.name}</span>
@@ -2096,8 +2138,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
             {/* Selected Media Layer Properties */}
             {selectedMediaOverlay && (
-              <div className="space-y-4 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
-                <div className="px-2.5 py-1.5 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] text-[11px] text-[#5F6570] dark:bg-[#141822] dark:border-[#252B3B] dark:text-[#98A2B8]">
+              <div className="space-y-4 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
+                <div className="px-2.5 py-1.5 rounded-lg bg-[#EAE6DD] border border-[#D3CDC1] text-[11px] text-[#5F6570] dark:bg-[#161D2E] dark:border-[#2E3A56] dark:text-[#98A2B8]">
                   {t.mediaOverlayDragHint}
                 </div>
 
@@ -2111,7 +2153,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                       <select
                         value={activeDeviceId || selectedMediaOverlay.deviceId || ''}
                         onChange={(e) => onSwitchCamera(e.target.value)}
-                        className="w-full px-3 py-2 text-xs bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#141822] dark:border-[#252B3B] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
+                        className="w-full px-3 py-2 text-xs bg-[#EAE6DD] border border-[#D3CDC1] text-[#1A1C20] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
                       >
                         {cameraDevices.map((dev) => (
                           <option key={dev.deviceId} value={dev.deviceId}>
@@ -2127,7 +2169,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                     {t.effectShapeLabel}
                   </span>
-                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                     {(
                       [
                         { id: 'circle', label: t.shapeCircle, icon: <Circle className="w-3.5 h-3.5" /> },
@@ -2163,7 +2205,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                     {t.mediaOverlayPositionLabel}
                   </span>
-                  <div className="grid grid-cols-5 gap-1 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+                  <div className="grid grid-cols-5 gap-1 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                     {[
                       { label: '↙', x: 0.14, y: 0.82, title: t.mediaOverlaySnapBL },
                       { label: '↘', x: 0.86, y: 0.82, title: t.mediaOverlaySnapBR },
@@ -2181,7 +2223,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                             y: pos.y,
                           })
                         }
-                        className="py-1.5 text-xs rounded-md text-[#333740] hover:bg-[#F7F5F0] hover:text-[#1A1C20] dark:text-[#CBD5E1] dark:hover:bg-[#1B202C] dark:hover:text-white transition-colors cursor-pointer"
+                        className="py-1.5 text-xs rounded-md text-[#333740] hover:bg-[#F7F5F0] hover:text-[#1A1C20] dark:text-[#CBD5E1] dark:hover:bg-[#1D263B] dark:hover:text-white transition-colors cursor-pointer"
                       >
                         {pos.label}
                       </button>
@@ -2242,7 +2284,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 )}
 
                 {/* Border Width & Color */}
-                <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">
                       {t.mediaOverlayBorderWidthLabel}
@@ -2330,7 +2372,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </div>
 
                 {/* Toggles: Mirror / Loop / Mute / Always Visible */}
-                <div className="space-y-2.5 pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="space-y-2.5 pt-3 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <label className="flex items-center justify-between cursor-pointer">
                     <span className="inline-flex items-center gap-1.5 text-xs text-[#333740] dark:text-[#CBD5E1]">
                       <FlipHorizontal2 className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7]" />
@@ -2460,7 +2502,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                             return currentTime - s < 0.25 || e - currentTime < 0.25;
                           })()}
                           onClick={() => onSplitMediaOverlay(selectedMediaOverlay.id)}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] rounded-lg disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
                         >
                           <Scissors className="w-3.5 h-3.5 text-[#E11D48] dark:text-[#F43F5E]" />
                           <span>{t.splitMediaOverlayBtn}</span>
@@ -2470,7 +2512,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         <button
                           type="button"
                           onClick={() => onDuplicateMediaOverlay(selectedMediaOverlay.id)}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors cursor-pointer"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#CBD5E1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] rounded-lg transition-colors cursor-pointer"
                         >
                           <Copy className="w-3.5 h-3.5" />
                           <span>{t.duplicateSegment}</span>
@@ -2499,7 +2541,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             </div>
 
             {/* Original Audio Gain + Fade In/Out */}
-            <div className="p-3.5 rounded-xl bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#141822] dark:border-[#252B3B] space-y-4">
+            <div className="p-3.5 rounded-xl bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#2E3A56] space-y-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">
@@ -2524,7 +2566,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#D3CDC1] dark:border-[#222733]">
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#D3CDC1] dark:border-[#27314A]">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-[#5F6570] dark:text-[#98A2B8]">
@@ -2574,7 +2616,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             </div>
 
             {/* Background Music Track */}
-            <div className="p-3.5 rounded-xl bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#141822] dark:border-[#252B3B] space-y-3.5">
+            <div className="p-3.5 rounded-xl bg-[#EAE6DD] border border-[#D3CDC1] dark:bg-[#161D2E] dark:border-[#2E3A56] space-y-3.5">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">
                 <Music className="w-3.5 h-3.5 text-[#3B5BDB] dark:text-[#4F6EF7]" />
                 <span>{t.audioBgmTitle}</span>
@@ -2596,14 +2638,14 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => bgmFileRef.current?.click()}
-                  className="w-full flex items-center justify-center gap-2 py-3 px-3 rounded-lg border border-dashed border-[#B8B2A6] hover:border-[#4F6EF7] bg-[#F7F5F0]/80 hover:bg-[#F7F5F0] dark:border-[#2E364A] dark:hover:border-[#4F6EF7] dark:bg-[#0B0D12] dark:hover:bg-[#10141E] text-xs font-medium text-[#333740] dark:text-[#CBD5E1] transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-center gap-2 py-3 px-3 rounded-lg border border-dashed border-[#B8B2A6] hover:border-[#4F6EF7] bg-[#F7F5F0]/80 hover:bg-[#F7F5F0] dark:border-[#344263] dark:hover:border-[#4F6EF7] dark:bg-[#0D101A] dark:hover:bg-[#192032] text-xs font-medium text-[#333740] dark:text-[#CBD5E1] transition-colors cursor-pointer"
                 >
                   <Upload className="w-4 h-4 text-[#4F6EF7]" />
                   <span>{t.audioBgmUploadBtn}</span>
                 </button>
               ) : (
                 <div className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#F7F5F0] border border-[#D3CDC1] dark:bg-[#0B0D12] dark:border-[#252B3B]">
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#F7F5F0] border border-[#D3CDC1] dark:bg-[#0D101A] dark:border-[#2B354E]">
                     <div className="min-w-0 flex items-center gap-2">
                       <Music className="w-3.5 h-3.5 text-[#4F6EF7] shrink-0" />
                       <span className="text-xs font-medium text-[#1A1C20] dark:text-[#F1F3F8] truncate">
@@ -2614,7 +2656,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                       <button
                         type="button"
                         onClick={() => bgmFileRef.current?.click()}
-                        className="px-2 py-1 rounded text-[10px] font-medium bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] dark:bg-[#1B202C] dark:hover:bg-[#252C3D] dark:text-[#E2E8F0] cursor-pointer"
+                        className="px-2 py-1 rounded text-[10px] font-medium bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] dark:bg-[#1D263B] dark:hover:bg-[#26324E] dark:text-[#E2E8F0] cursor-pointer"
                       >
                         {t.audioBgmReplaceBtn}
                       </button>
@@ -2693,7 +2735,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
               <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                 {t.aspectRatioLabel}
               </span>
-              <div className="grid grid-cols-5 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+              <div className="grid grid-cols-5 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                 {aspectRatios.map((r) => {
                   const active = frame.aspectRatio === r.id;
                   return (
@@ -2715,7 +2757,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             </div>
 
             {/* Outer Margin / Padding */}
-            <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+            <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">{t.paddingLabel}</span>
                 <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
@@ -2757,7 +2799,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
               };
 
               return (
-                <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                       {t.freeZoomSectionLabel}
@@ -2853,7 +2895,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             })()}
 
             {/* Corner Radius */}
-            <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+            <div className="space-y-2 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">{t.radiusLabel}</span>
                 <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">{frame.borderRadius}px</span>
@@ -2908,7 +2950,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <span className="text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                       {t.shadowPositionLabel}
                     </span>
-                    <div className="grid grid-cols-5 gap-1 p-0.5 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-md">
+                    <div className="grid grid-cols-5 gap-1 p-0.5 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-md">
                       {posPresets.map((p) => {
                         const active = Math.abs(sx - p.x) < 0.08 && Math.abs(sy - p.y) < 0.08;
                         return (
@@ -2985,7 +3027,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             })()}
 
             {/* Minimal Window Header */}
-            <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+            <div className="space-y-3 pt-4 border-t border-[#E5E0D6] dark:border-[#27314A]">
               <label className="flex items-center justify-between cursor-pointer">
                 <span className="text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.windowBarLabel}</span>
                 <input
@@ -2997,7 +3039,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
               </label>
 
               {frame.showWindowBar && (
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                   {(['dark', 'light'] as const).map((theme) => (
                     <button
                       key={theme}
@@ -3005,7 +3047,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                       onClick={() => onUpdateFrame({ windowBarTheme: theme })}
                       className={`py-1.5 text-xs rounded-md transition-colors cursor-pointer ${
                         frame.windowBarTheme === theme
-                          ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1B202C] dark:text-[#F1F3F8] font-medium'
+                          ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1D263B] dark:text-[#F1F3F8] font-medium'
                           : 'text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#CBD5E1]'
                       }`}
                     >
@@ -3023,7 +3065,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             {/* Background Type */}
             <div className="space-y-2">
               <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.bgTypeLabel}</span>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0B0D12] dark:border-[#222733] rounded-lg">
+              <div className="grid grid-cols-3 gap-1 p-1 bg-[#EAE6DD] border border-[#DDD8CE] dark:bg-[#0D101A] dark:border-[#2B354E] rounded-lg">
                 {(
                   [
                     { id: 'gradient', label: t.bgGradient },
@@ -3037,7 +3079,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     onClick={() => onUpdateBackground({ type: item.id })}
                     className={`py-1.5 text-xs rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                       background.type === item.id
-                        ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1B202C] dark:text-[#F1F3F8] font-medium'
+                        ? 'bg-[#F7F5F0] text-[#1A1C20] shadow-xs dark:bg-[#1D263B] dark:text-[#F1F3F8] font-medium'
                         : 'text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#CBD5E1]'
                     }`}
                   >
@@ -3061,8 +3103,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                       onClick={() => onUpdateBackground({ gradientId: preset.id })}
                       className={`group rounded-lg p-1.5 border text-start transition-colors cursor-pointer ${
                         active
-                          ? 'border-[#4F6EF7] bg-[#4F6EF7]/12 dark:bg-[#161B26]'
-                          : 'border-[#D3CDC1] hover:border-[#9CA3AF] bg-[#EAE6DD] dark:border-[#222733] dark:hover:border-[#363E52] dark:bg-[#12151E]'
+                          ? 'border-[#4F6EF7] bg-[#4F6EF7]/12 dark:bg-[#1D263B]'
+                          : 'border-[#D3CDC1] hover:border-[#9CA3AF] bg-[#EAE6DD] dark:border-[#2E3A56] dark:hover:border-[#3D4C6E] dark:bg-[#161D2E]'
                       }`}
                     >
                       <div
@@ -3100,7 +3142,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   })}
                 </div>
 
-                <label className="flex items-center justify-between pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230] cursor-pointer">
+                <label className="flex items-center justify-between pt-3 border-t border-[#E5E0D6] dark:border-[#27314A] cursor-pointer">
                   <span className="text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.solidColorLabel}</span>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
@@ -3132,7 +3174,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
                 {background.imageUrl ? (
                   <div className="space-y-3">
-                    <div className="relative h-28 rounded-lg overflow-hidden border border-[#D3CDC1] dark:border-[#252B3B]">
+                    <div className="relative h-28 rounded-lg overflow-hidden border border-[#D3CDC1] dark:border-[#2E3A56]">
                       <img
                         src={background.imageUrl}
                         alt="Background preview"
@@ -3144,7 +3186,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                       <button
                         type="button"
                         onClick={() => bgFileRef.current?.click()}
-                        className="flex-1 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#E2E8F0] dark:bg-[#161B26] dark:hover:bg-[#1E2534] dark:border-[#252B3B] rounded-lg transition-colors cursor-pointer"
+                        className="flex-1 py-2 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#E2E8F0] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:border-[#2E3A56] rounded-lg transition-colors cursor-pointer"
                       >
                         {t.uploadBgImage}
                       </button>
@@ -3161,14 +3203,14 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                   <button
                     type="button"
                     onClick={() => bgFileRef.current?.click()}
-                    className="w-full py-6 px-4 border border-dashed border-[#C9C3B8] hover:border-[#4F6EF7] rounded-lg flex flex-col items-center gap-2 text-xs text-[#333740] bg-[#EAE6DD] dark:border-[#2F3648] dark:text-[#CBD5E1] dark:bg-[#0B0D12] transition-colors cursor-pointer"
+                    className="w-full py-6 px-4 border border-dashed border-[#C9C3B8] hover:border-[#4F6EF7] rounded-lg flex flex-col items-center gap-2 text-xs text-[#333740] bg-[#EAE6DD] dark:border-[#344263] dark:text-[#CBD5E1] dark:bg-[#0D101A] transition-colors cursor-pointer"
                   >
                     <Upload className="w-5 h-5 text-[#5F6570] dark:text-[#7E889F]" />
                     <span>{t.uploadBgImage}</span>
                   </button>
                 )}
 
-                <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#1D2230]">
+                <div className="space-y-2 pt-3 border-t border-[#E5E0D6] dark:border-[#27314A]">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-[#333740] dark:text-[#CBD5E1]">{t.bgBlurLabel}</span>
                     <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">{background.imageBlur}px</span>
@@ -3209,12 +3251,6 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 </div>
               </div>
             )}
-          </div>
-        )}
-
-        {activeTab === 'cursor' && (
-          <div className="space-y-5">
-            <CursorStudioPanel t={t} cursor={cursor} onUpdateCursor={onUpdateCursor} />
           </div>
         )}
       </div>

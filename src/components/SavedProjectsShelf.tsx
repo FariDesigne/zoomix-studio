@@ -42,7 +42,7 @@ export const SavedProjectsShelf: React.FC<SavedProjectsShelfProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   return (
-    <section className="mt-5 pt-4 border-t border-[#DDD8CE] dark:border-[#1E2330]">
+    <section className="mt-5 pt-4 border-t border-[#DDD8CE] dark:border-[#242D44]">
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-2 text-[#1A1C20] dark:text-[#F1F3F8]">
           <FolderOpen className="w-4 h-4 text-[#4F6EF7]" />
@@ -67,17 +67,17 @@ export const SavedProjectsShelf: React.FC<SavedProjectsShelfProps> = ({
             return (
               <div
                 key={proj.id}
-                className={`bg-[#F7F5F0] dark:bg-[#12151E] border rounded-xl overflow-hidden flex flex-col justify-between transition-colors shadow-xs ${
+                className={`bg-[#F7F5F0] dark:bg-[#141A29] border rounded-xl overflow-hidden flex flex-col justify-between transition-colors shadow-xs ${
                   isCurrent
                     ? 'border-[#4F6EF7]'
-                    : 'border-[#DDD8CE] hover:border-[#C2BBB0] dark:border-[#222733] dark:hover:border-[#323A4E]'
+                    : 'border-[#DDD8CE] hover:border-[#C2BBB0] dark:border-[#2E3A56] dark:hover:border-[#405075]'
                 }`}
               >
                 {/* Thumbnail Preview */}
                 <button
                   type="button"
                   onClick={() => onOpenProject(proj.id)}
-                  className="relative aspect-video w-full bg-[#E8E4DB] dark:bg-[#090B10] overflow-hidden text-start group cursor-pointer"
+                  className="relative aspect-video w-full bg-[#E8E4DB] dark:bg-[#080A10] overflow-hidden text-start group cursor-pointer"
                 >
                   {proj.thumbnailDataUrl ? (
                     <img
@@ -87,7 +87,7 @@ export const SavedProjectsShelf: React.FC<SavedProjectsShelfProps> = ({
                       className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#EAE6DD] to-[#DDD8CE] dark:from-[#141824] dark:to-[#0B0D12] text-[#4F6EF7]/60">
+                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#EAE6DD] to-[#DDD8CE] dark:from-[#161D2E] dark:to-[#0A0D14] text-[#4F6EF7]/60">
                       <Play className="w-7 h-7" />
                     </div>
                   )}
@@ -127,7 +127,7 @@ export const SavedProjectsShelf: React.FC<SavedProjectsShelfProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="py-1.5 px-3 text-xs font-medium text-[#333740] bg-[#EAE6DD] hover:bg-[#DFDAD0] dark:text-[#CBD5E1] dark:bg-[#1B202C] dark:hover:bg-[#252B3B] rounded-lg transition-colors cursor-pointer"
+                        className="py-1.5 px-3 text-xs font-medium text-[#333740] bg-[#EAE6DD] hover:bg-[#DFDAD0] dark:text-[#CBD5E1] dark:bg-[#1D263B] dark:hover:bg-[#26324E] rounded-lg transition-colors cursor-pointer"
                       >
                         {t.cancelDeleteBtn}
                       </button>
@@ -137,7 +137,7 @@ export const SavedProjectsShelf: React.FC<SavedProjectsShelfProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenProject(proj.id)}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#F1F3F8] dark:bg-[#1B202C] dark:hover:bg-[#252B3B] dark:border-[#2A3246] rounded-lg transition-colors cursor-pointer"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium text-[#1A1C20] bg-[#EAE6DD] hover:bg-[#DFDAD0] border border-[#D3CDC1] dark:text-[#F1F3F8] dark:bg-[#1D263B] dark:hover:bg-[#26324E] dark:border-[#344263] rounded-lg transition-colors cursor-pointer"
                       >
                         <Play className="w-3 h-3 text-[#4F6EF7]" />
                         <span>{t.openProjectBtn}</span>
@@ -147,7 +147,7 @@ export const SavedProjectsShelf: React.FC<SavedProjectsShelfProps> = ({
                         onClick={() => setConfirmDeleteId(proj.id)}
                         title={t.deleteProjectBtn}
                         aria-label={t.deleteProjectBtn}
-                        className="p-1.5 text-[#5F6570] hover:text-[#B91C1C] bg-[#EAE6DD] hover:bg-[#FEE2E2] border border-[#D3CDC1] dark:text-[#98A2B8] dark:hover:text-[#F87171] dark:bg-[#141822] dark:hover:bg-[#2A1B22] dark:border-[#222733] rounded-lg transition-colors cursor-pointer"
+                        className="p-1.5 text-[#5F6570] hover:text-[#B91C1C] bg-[#EAE6DD] hover:bg-[#FEE2E2] border border-[#D3CDC1] dark:text-[#98A2B8] dark:hover:text-[#F87171] dark:bg-[#192032] dark:hover:bg-[#2A1B22] dark:border-[#2E3A56] rounded-lg transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

@@ -74,11 +74,11 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 dark:bg-black/75 backdrop-blur-xs p-4">
-      <div className="w-full max-w-md bg-[#F7F5F0] dark:bg-[#12151E] border border-[#D3CDC1] dark:border-[#252B3B] rounded-xl p-6 space-y-5 shadow-2xl">
+      <div className="w-full max-w-md bg-[#F7F5F0] dark:bg-[#161D2E] border border-[#D3CDC1] dark:border-[#344263] rounded-xl p-6 space-y-5 shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-[#EAE6DD] dark:bg-[#161D2E] border border-[#D3CDC1] dark:border-[#2B3650] flex items-center justify-center p-1 relative">
+            <div className="w-9 h-9 rounded-lg bg-[#EAE6DD] dark:bg-[#1D263B] border border-[#D3CDC1] dark:border-[#344263] flex items-center justify-center p-1 relative">
               <img
                 src="/zoomix-emblem.png"
                 alt={t.brandName}
@@ -99,7 +99,7 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t.closeBtn}
-            className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] rounded-lg hover:bg-[#EAE6DD] dark:hover:bg-[#1B202C] cursor-pointer"
+            className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] rounded-lg hover:bg-[#EAE6DD] dark:hover:bg-[#222B42] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -124,7 +124,7 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
             </div>
 
             {activeKey && (
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733]">
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E]">
                 <span className="text-xs text-[#4A4F5A] dark:text-[#98A2B8]">{t.licenseActiveKeyLabel}</span>
                 <span
                   dir="ltr"
@@ -146,7 +146,7 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Pro perks summary */}
-            <div className="bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-lg p-3.5 space-y-2">
+            <div className="bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg p-3.5 space-y-2">
               {t.proBenefits.map((benefit, idx) => (
                 <div key={idx} className="flex items-center gap-2 text-xs text-[#2A2E37] dark:text-[#CBD5E1]">
                   <Check className="w-3.5 h-3.5 text-[#047857] dark:text-[#4ADE80] shrink-0" />
@@ -173,12 +173,12 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value.toUpperCase())}
                 placeholder={t.licensePlaceholder}
-                className="w-full px-3.5 py-2.5 text-sm font-mono-tabular tracking-widest uppercase bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#2C3345] focus:border-[#4F6EF7] rounded-lg text-[#1A1C20] dark:text-[#F1F3F8] placeholder:font-sans placeholder:tracking-normal placeholder:normal-case placeholder:text-[#7E838E] dark:placeholder:text-[#4B556B] focus:outline-none text-center"
+                className="w-full px-3.5 py-2.5 text-sm font-mono-tabular tracking-widest uppercase bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#344263] focus:border-[#4F6EF7] rounded-lg text-[#1A1C20] dark:text-[#F1F3F8] placeholder:font-sans placeholder:tracking-normal placeholder:normal-case placeholder:text-[#7E838E] dark:placeholder:text-[#5B6885] focus:outline-none text-center"
               />
               {errorMsg && <p className="text-xs text-[#B91C1C] dark:text-[#FCA5A5] mt-1">{errorMsg}</p>}
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#DDD8CE] dark:border-[#1E2330]">
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#DDD8CE] dark:border-[#2B3650]">
               <button
                 type="button"
                 onClick={onClose}
@@ -189,7 +189,7 @@ export const LicenseModal: React.FC<LicenseModalProps> = ({
               <button
                 type="submit"
                 disabled={!keyInput.trim() || isSubmitting}
-                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] disabled:bg-[#DDD8CE] dark:disabled:bg-[#222733] disabled:text-[#646973] dark:disabled:text-[#6B748A] disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] disabled:bg-[#DDD8CE] dark:disabled:bg-[#222A3F] disabled:text-[#646973] dark:disabled:text-[#6B748A] disabled:cursor-not-allowed rounded-lg transition-colors cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>{isSubmitting ? t.licenseActivatingBtn : t.licenseActivateBtn}</span>

@@ -223,6 +223,8 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           startCursorTracker?: (cfg?: CursorConfig) => Promise<boolean>;
           setCursorTrackerPaused?: (paused: boolean) => Promise<boolean>;
           stopCursorTracker?: () => Promise<boolean>;
+          beginScreenSharePrompt?: () => Promise<boolean>;
+          finishScreenSharePrompt?: (activeCapture?: boolean) => Promise<boolean>;
         };
       }).kadrDesktop;
 
@@ -239,13 +241,18 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           .catch(() => {});
       }
 
+      // Fire synchronously (no await) so getDisplayMedia keeps user-activation privilege
+      kadrDesktopBridge?.beginScreenSharePrompt?.().catch(() => {});
+
       let displayStream: MediaStream;
+      let acquiredDisplayStream = false;
       try {
         try {
           displayStream = await navigator.mediaDevices.getDisplayMedia({
             video: videoConstraints,
             audio: options.includeSystemAudio,
           });
+          acquiredDisplayStream = true;
         } catch (firstErr) {
           const errName = firstErr instanceof DOMException ? firstErr.name : '';
           const errMsg = firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
@@ -273,11 +280,13 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
                 video: { frameRate: { ideal: options.fps } },
                 audio: options.includeSystemAudio,
               });
+              acquiredDisplayStream = true;
             } catch {
               displayStream = await navigator.mediaDevices.getDisplayMedia({
                 video: true,
                 audio: false,
               });
+              acquiredDisplayStream = true;
             }
           } else {
             throw firstErr;
@@ -297,6 +306,8 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           onNotice('warning', 'screenDeniedNotice');
         }
         return;
+      } finally {
+        kadrDesktopBridge?.finishScreenSharePrompt?.(acquiredDisplayStream).catch(() => {});
       }
 
       displayStreamRef.current = displayStream;
@@ -341,10 +352,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       const combinedStream = new MediaStream();
       let recordedVideoTrack: MediaStreamTrack | null = displayStream.getVideoTracks()[0] || null;
 
+      let recordedCrop: { x: number; y: number; width: number; height: number } | null = null;
+      let windowCropPollId: number | null = null;
+
       if (useWindowPopupComposite && kadrDesktopBridge?.getWindowCrop && recordedVideoTrack) {
         try {
           const initialCrop = await kadrDesktopBridge.getWindowCrop();
           if (initialCrop) {
+            recordedCrop = initialCrop;
             const cropVideo = document.createElement('video');
             cropVideo.muted = true;
             cropVideo.playsInline = true;
@@ -407,7 +422,10 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
                 kadrDesktopBridge
                   .getWindowCrop()
                   .then((next) => {
-                    if (next) activeCrop = next;
+                    if (next) {
+                      activeCrop = next;
+                      recordedCrop = next;
+                    }
                   })
                   .catch(() => {})
                   .finally(() => {
@@ -432,6 +450,33 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           }
         } catch {
           // Fallback silently to raw displayStream video track
+        }
+      } else if (
+        options.desktopTarget &&
+        !options.desktopTarget.isScreen &&
+        kadrDesktopBridge?.getWindowCrop
+      ) {
+        try {
+          const initialCrop = await kadrDesktopBridge.getWindowCrop();
+          if (initialCrop) {
+            recordedCrop = initialCrop;
+            let fetchingWinCrop = false;
+            windowCropPollId = window.setInterval(() => {
+              if (fetchingWinCrop || !kadrDesktopBridge.getWindowCrop) return;
+              fetchingWinCrop = true;
+              kadrDesktopBridge
+                .getWindowCrop()
+                .then((next) => {
+                  if (next) recordedCrop = next;
+                })
+                .catch(() => {})
+                .finally(() => {
+                  fetchingWinCrop = false;
+                });
+            }, 60);
+          }
+        } catch {
+          // Ignore window crop polling fallback
         }
       }
 
@@ -522,18 +567,25 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         cursorPollId = window.setInterval(async () => {
           if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') return;
           try {
+            const sampleTimeMs = performance.now();
             const pt = await kadrDesktop.getCursorNormalized!();
             const isLeftDown = Boolean(pt.leftDown);
             const justClicked = isLeftDown && !prevLeftDown;
             prevLeftDown = isLeftDown;
             const liveElapsedSec = Math.max(
               0,
-              (performance.now() - startTimeRef.current - pausedAccumRef.current) / 1000
+              (sampleTimeMs - startTimeRef.current - pausedAccumRef.current) / 1000
             );
+            let nx = pt.x;
+            let ny = pt.y;
+            if (recordedCrop && recordedCrop.width > 0.005 && recordedCrop.height > 0.005) {
+              nx = Math.max(0, Math.min(1, (pt.x - recordedCrop.x) / recordedCrop.width));
+              ny = Math.max(0, Math.min(1, (pt.y - recordedCrop.y) / recordedCrop.height));
+            }
             recordedCursorTrack.push({
               time: Number(liveElapsedSec.toFixed(3)),
-              x: Number(pt.x.toFixed(3)),
-              y: Number(pt.y.toFixed(3)),
+              x: Number(nx.toFixed(4)),
+              y: Number(ny.toFixed(4)),
               ...(justClicked ? { isClick: true } : {}),
             });
           } catch {
@@ -576,6 +628,10 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       }
 
       recorder.onstop = async () => {
+        if (windowCropPollId !== null) {
+          window.clearInterval(windowCropPollId);
+          windowCropPollId = null;
+        }
         if (cursorPollId !== null) {
           window.clearInterval(cursorPollId);
           cursorPollId = null;
@@ -658,11 +714,11 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           // Ignore secondary webcam recorder failure
         }
       }
+      pausedAccumRef.current = 0;
+      startTimeRef.current = performance.now();
       recorder.start(250);
       setIsRecording(true);
       setIsPaused(false);
-      pausedAccumRef.current = 0;
-      startTimeRef.current = performance.now();
       setElapsedSeconds(0);
 
       let maxDurationReached = false;

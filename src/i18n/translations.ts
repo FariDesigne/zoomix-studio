@@ -153,6 +153,7 @@ export interface Translations {
   zoomTransitionTiltSpin: string;
   zoomTransitionPortalBlur: string;
   zoomTransitionClearBtn: string;
+  addTransitionBtn: string;
 
   // Timeline Tools (Cut, Spotlight, Blur)
   timelineZoomLabel: string;
@@ -208,6 +209,10 @@ export interface Translations {
   mediaOverlayImageTag: string;
   mediaOverlayVideoTag: string;
   mediaOverlayPermissionError: string;
+  desktopCamPermTitle: string;
+  desktopCamPermBody: string;
+  desktopCamPermAllow: string;
+  desktopCamPermDeny: string;
   mediaOverlaySnapBR: string;
   mediaOverlaySnapBL: string;
   mediaOverlaySnapTR: string;
@@ -333,6 +338,7 @@ export interface Translations {
   cursorSpotlightLabel: string;
   cursorSizeLabel: string;
   cursorOpacityLabel: string;
+  cursorSpeedLabel: string;
   cursorModeLabel: string;
   cursorModeCustom: string;
   cursorModeMergeOriginal: string;
@@ -400,10 +406,14 @@ export interface Translations {
   licenseOfflineNote: string;
   proBenefits: string[];
   trialRecordingLimitHint: string;
+  trialImportLimitHint: string;
+  importDurationLimitNotice: string;
+  uploadDurationProFeature: string;
   recordingLimitReachedNotice: string;
   exportTrialLimitNotice: string;
   exportWatermarkNote: string;
   exportFullDurationFeature: string;
+  langRestartRequiredNotice: string;
 }
 
 const ar: Translations = {
@@ -412,9 +422,9 @@ const ar: Translations = {
   navSaveProject: 'حفظ المشروع',
   navStyle: 'إعادة التنسيق',
   langSwitch: 'English',
-  themeLightLabel: 'نهاري',
-  themeDarkLabel: 'داكن',
-  switchToLightTheme: 'التبديل إلى الوضع النهاري المريح',
+  themeLightLabel: 'الفاتح',
+  themeDarkLabel: 'الداكن',
+  switchToLightTheme: 'التبديل إلى الوضع الفاتح',
   switchToDarkTheme: 'التبديل إلى الوضع الداكن',
   exportCta: 'تصدير الفيديو',
 
@@ -561,6 +571,7 @@ const ar: Translations = {
   zoomTransitionTiltSpin: 'التفاف زوم 3D',
   zoomTransitionPortalBlur: 'بوابة زوم ضبابية',
   zoomTransitionClearBtn: 'إزالة الانتقال',
+  addTransitionBtn: 'انتقالة',
 
   timelineZoomLabel: 'تكبير الخط الزمني',
   splitClipBtn: 'قص المقطع',
@@ -598,7 +609,7 @@ const ar: Translations = {
   mediaOverlayAddImage: 'صورة',
   mediaOverlayAddVideo: 'فيديو',
   mediaOverlayEmptyTitle: 'لا توجد طبقات وسائط بعد',
-  mediaOverlayEmptyBody: 'أضف كاميرا ويب مباشرة أو صورة أو مقطع فيديو ليظهر فوق الشاشة مع إمكانية السحب وتغيير الشكل والحجم.',
+  mediaOverlayEmptyBody: 'أضف كاميرا ويب أو صورة أو فيديو لعرضه كطبقة عائمة فوق الشاشة.',
   mediaOverlayDragHint: 'اسحب العنصر مباشرة على الشاشة أو استخدم مقابض الزوايا',
   mediaOverlayLayersLabel: 'الطبقات المضافة',
   mediaOverlayCameraLabel: 'اختيار الكاميرا',
@@ -620,6 +631,10 @@ const ar: Translations = {
   mediaOverlayImageTag: 'صورة',
   mediaOverlayVideoTag: 'فيديو',
   mediaOverlayPermissionError: 'تعذر الوصول إلى كاميرا الويب. تحقق من صلاحيات الكاميرا.',
+  desktopCamPermTitle: 'إذن استخدام الكاميرا',
+  desktopCamPermBody: 'يرغب Zoomix Studio في استخدام الكاميرا لإضافتها كطبقة عائمة فوق الشاشة.',
+  desktopCamPermAllow: 'السماح',
+  desktopCamPermDeny: 'حظر',
   mediaOverlaySnapBR: 'أسفل يمين',
   mediaOverlaySnapBL: 'أسفل يسار',
   mediaOverlaySnapTR: 'أعلى يمين',
@@ -735,6 +750,7 @@ const ar: Translations = {
   cursorSpotlightLabel: 'هالة تمييز دائمة حول المؤشر',
   cursorSizeLabel: 'حجم التأثير',
   cursorOpacityLabel: 'الشفافية',
+  cursorSpeedLabel: 'سرعة الظهور',
   cursorModeLabel: 'سلوك المؤشر أثناء التسجيل',
   cursorModeCustom: 'تحويل الماوس تلقائياً',
   cursorModeMergeOriginal: 'إبقاء سهم النظام الأصلي',
@@ -814,12 +830,17 @@ const ar: Translations = {
     'معدلات إطارات فائقة السلاسة (60 و 120 FPS)',
   ],
   trialRecordingLimitHint: 'الوضع المجاني: الحد الأقصى للتسجيل دقيقة واحدة (01:00)',
+  trialImportLimitHint: 'الوضع المجاني: الحد الأقصى لاستيراد الفيديو دقيقة واحدة (01:00)',
+  importDurationLimitNotice:
+    'في النسخة المجانية لا يمكن استيراد فيديو أطول من دقيقة واحدة (01:00). فعّل النسخة الكاملة لاستيراد أي مدة.',
+  uploadDurationProFeature: 'استيراد فيديوهات أطول من دقيقة واحدة',
   recordingLimitReachedNotice:
     'تم إيقاف التسجيل عند 60 ثانية (الحد الأقصى في الوضع المجاني). فعّل النسخة الكاملة للتسجيل المفتوح.',
   exportTrialLimitNotice:
     'الوضع المجاني يصدّر أول 60 ثانية فقط من الفيديو. فعّل النسخة الكاملة للتصدير الكامل.',
   exportWatermarkNote: 'الوضع المجاني يضيف علامة مائية خفيفة «Zoomix Studio» في زاوية الفيديو.',
   exportFullDurationFeature: 'تصدير المدة الكاملة بدون علامة مائية',
+  langRestartRequiredNotice: 'تم تحديث اللغة — أعد تشغيل التطبيق لتطبيقها على نافذة اختيار الشاشة.',
 };
 
 const en: Translations = {
@@ -828,10 +849,10 @@ const en: Translations = {
   navSaveProject: 'Save Project',
   navStyle: 'Reset Style',
   langSwitch: 'العربية',
-  themeLightLabel: 'Day',
+  themeLightLabel: 'Light',
   themeDarkLabel: 'Dark',
-  switchToLightTheme: 'Switch to Soft Daylight Theme',
-  switchToDarkTheme: 'Switch to Dark Studio Theme',
+  switchToLightTheme: 'Switch to Light Theme',
+  switchToDarkTheme: 'Switch to Dark Theme',
   exportCta: 'Export Video',
 
   heroTitle: 'Create Screen Tutorials with Smooth Studio Zoom',
@@ -977,6 +998,7 @@ const en: Translations = {
   zoomTransitionTiltSpin: '3D Tilt Zoom Spin',
   zoomTransitionPortalBlur: 'Zoom Portal Blur',
   zoomTransitionClearBtn: 'Remove Transition',
+  addTransitionBtn: 'Transition',
 
   timelineZoomLabel: 'Timeline Zoom',
   splitClipBtn: 'Split',
@@ -1014,7 +1036,7 @@ const en: Translations = {
   mediaOverlayAddImage: 'Image',
   mediaOverlayAddVideo: 'Video',
   mediaOverlayEmptyTitle: 'No media overlays yet',
-  mediaOverlayEmptyBody: 'Add a live webcam feed, logo image, or video clip to float over your canvas with custom shape, size, and position.',
+  mediaOverlayEmptyBody: 'Add a webcam, image, or video as a floating overlay on your screen.',
   mediaOverlayDragHint: 'Drag directly on preview or resize from corners',
   mediaOverlayLayersLabel: 'Overlay Layers',
   mediaOverlayCameraLabel: 'Camera Device',
@@ -1036,6 +1058,10 @@ const en: Translations = {
   mediaOverlayImageTag: 'Image',
   mediaOverlayVideoTag: 'Video',
   mediaOverlayPermissionError: 'Could not access webcam. Please check camera permissions.',
+  desktopCamPermTitle: 'Camera Access Request',
+  desktopCamPermBody: 'Zoomix Studio wants to use your camera as a floating overlay on your screen.',
+  desktopCamPermAllow: 'Allow',
+  desktopCamPermDeny: 'Block',
   mediaOverlaySnapBR: 'Bottom Right',
   mediaOverlaySnapBL: 'Bottom Left',
   mediaOverlaySnapTR: 'Top Right',
@@ -1151,6 +1177,7 @@ const en: Translations = {
   cursorSpotlightLabel: 'Persistent halo around cursor',
   cursorSizeLabel: 'Size',
   cursorOpacityLabel: 'Opacity',
+  cursorSpeedLabel: 'Speed',
   cursorModeLabel: 'Cursor Behavior During Capture',
   cursorModeCustom: 'Auto-Transform Cursor',
   cursorModeMergeOriginal: 'Keep OS Cursor',
@@ -1230,12 +1257,17 @@ const en: Translations = {
     'Ultra-smooth 60 & 120 FPS frame rates',
   ],
   trialRecordingLimitHint: 'Free trial limit: 1 minute max (01:00)',
+  trialImportLimitHint: 'Free plan: 1 minute max video import (01:00)',
+  importDurationLimitNotice:
+    'Free plan supports importing videos up to 1 minute (01:00). Activate Pro to import longer videos.',
+  uploadDurationProFeature: 'Import videos longer than 1 minute',
   recordingLimitReachedNotice:
     'Recording stopped at 60 seconds (Free trial limit). Activate Full Version for unlimited recording.',
   exportTrialLimitNotice:
     'Free trial exports up to 60 seconds. Activate Full Version to export the full duration.',
   exportWatermarkNote: 'Free trial adds a subtle "Zoomix Studio" corner watermark on export.',
   exportFullDurationFeature: 'Full-length export without watermark',
+  langRestartRequiredNotice: 'Language updated — restart the app to apply it to the system screen picker.',
 };
 
 export const translations: Record<Language, Translations> = { ar, en };

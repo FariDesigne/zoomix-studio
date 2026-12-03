@@ -15,12 +15,12 @@
   }
 
   .dark {
-    --app-bg: #0b0d12;
+    --app-bg: #07080d;
     --app-text: #f1f3f8;
-    --slider-track: #252a36;
+    --slider-track: #2b354e;
     --slider-thumb: #f1f3f8;
-    --scrollbar-thumb: #252a36;
-    --scrollbar-thumb-hover: #363d4f;
+    --scrollbar-thumb: #2b354e;
+    --scrollbar-thumb-hover: #3e4c6f;
     color-scheme: dark;
   }
 
@@ -96,3 +96,19 @@ input[type='range'].studio-slider::-moz-range-thumb {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
 }
+
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-enter {
+  animation: toastEnter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+

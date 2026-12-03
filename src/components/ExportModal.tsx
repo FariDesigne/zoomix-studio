@@ -73,7 +73,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 dark:bg-black/75 backdrop-blur-xs p-4">
-      <div className="w-full max-w-lg bg-[#F7F5F0] dark:bg-[#12151E] border border-[#D3CDC1] dark:border-[#252B3B] rounded-xl p-6 space-y-5 shadow-2xl">
+      <div className="w-full max-w-lg bg-[#F7F5F0] dark:bg-[#161D2E] border border-[#D3CDC1] dark:border-[#344263] rounded-xl p-6 space-y-5 shadow-2xl">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-lg font-bold text-[#1A1C20] dark:text-[#F1F3F8]">{t.exportModalTitle}</h2>
           {!isExporting && (
@@ -81,7 +81,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label={t.closeBtn}
-              className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] rounded-lg hover:bg-[#EAE6DD] dark:hover:bg-[#1B202C] cursor-pointer"
+              className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] rounded-lg hover:bg-[#EAE6DD] dark:hover:bg-[#222B42] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -98,7 +98,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </span>
             </div>
 
-            <div className="h-2.5 w-full bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-full overflow-hidden">
+            <div className="h-2.5 w-full bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-full overflow-hidden">
               <div
                 className="h-full bg-[#4F6EF7] transition-all duration-150"
                 style={{ width: `${progress}%` }}
@@ -109,7 +109,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={onCancelExport}
-                className="px-4 py-2 text-xs font-medium text-[#1A1C20] dark:text-[#CBD5E1] bg-[#EAE6DD] dark:bg-[#1B202C] hover:bg-[#DFDAD0] dark:hover:bg-[#252B3B] border border-[#D3CDC1] dark:border-transparent rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#1A1C20] dark:text-[#CBD5E1] bg-[#EAE6DD] dark:bg-[#1D263B] hover:bg-[#DFDAD0] dark:hover:bg-[#26324E] border border-[#D3CDC1] dark:border-[#38476B] rounded-lg transition-colors cursor-pointer"
               >
                 {t.cancelExportBtn}
               </button>
@@ -155,7 +155,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   {outDims.width} × {outDims.height}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-lg">
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg">
                 {(
                   [
                     { id: '720p', label: '720p HD' },
@@ -177,9 +177,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       }}
                       className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 text-xs font-mono-tabular rounded-md transition-colors cursor-pointer ${
                         !isLocked && effectiveResolution === res.id
-                          ? 'bg-[#F7F5F0] dark:bg-[#1B202C] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
+                          ? 'bg-[#F7F5F0] dark:bg-[#232D45] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
                           : isLocked
-                          ? 'text-[#5F6570] dark:text-[#98A2B8] hover:text-[#92400E] dark:hover:text-[#FDE68A] hover:bg-[#DFDAD0] dark:hover:bg-[#161B26]'
+                          ? 'text-[#5F6570] dark:text-[#98A2B8] hover:text-[#92400E] dark:hover:text-[#FDE68A] hover:bg-[#DFDAD0] dark:hover:bg-[#192032]'
                           : 'text-[#646973] dark:text-[#7E889F] hover:text-[#1A1C20] dark:hover:text-[#CBD5E1]'
                       }`}
                     >
@@ -200,7 +200,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.exportFpsLabel}</span>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-lg">
+                <div className="grid grid-cols-3 gap-1 p-1 bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg">
                   {([30, 60, 120] as const).map((val) => {
                     const isLocked = !isPro && val !== 30;
                     return (
@@ -216,9 +216,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         }}
                         className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                           !isLocked && effectiveFps === val
-                            ? 'bg-[#F7F5F0] dark:bg-[#1B202C] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
+                            ? 'bg-[#F7F5F0] dark:bg-[#232D45] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
                             : isLocked
-                            ? 'text-[#5F6570] dark:text-[#98A2B8] hover:text-[#92400E] dark:hover:text-[#FDE68A] hover:bg-[#DFDAD0] dark:hover:bg-[#161B26]'
+                            ? 'text-[#5F6570] dark:text-[#98A2B8] hover:text-[#92400E] dark:hover:text-[#FDE68A] hover:bg-[#DFDAD0] dark:hover:bg-[#192032]'
                             : 'text-[#646973] dark:text-[#7E889F] hover:text-[#1A1C20] dark:hover:text-[#CBD5E1]'
                         }`}
                       >
@@ -242,7 +242,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <select
                   value={codecId}
                   onChange={(e) => setCodecId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] rounded-lg text-[#1A1C20] dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
+                  className="w-full px-3 py-2 text-xs bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg text-[#1A1C20] dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
                 >
                   {codecOptions.map((opt) => (
                     <option key={opt.id} value={opt.id} disabled={!opt.supported}>
@@ -291,7 +291,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
 
-            <div className="pt-3 border-t border-[#DDD8CE] dark:border-[#1E2330] flex items-center justify-end gap-3">
+            <div className="pt-3 border-t border-[#DDD8CE] dark:border-[#2B3650] flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() =>

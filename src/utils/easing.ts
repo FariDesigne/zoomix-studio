@@ -52,7 +52,8 @@ export interface CameraState {
 
 function sampleCursorTrack(
   time: number,
-  cursorTrack?: CursorPoint[]
+  cursorTrack?: CursorPoint[],
+  clickSpeed = 1
 ): {
   x: number;
   y: number;
@@ -98,7 +99,7 @@ function sampleCursorTrack(
         if (time >= sorted[i].time && time <= sorted[i + 1].time) {
           const span = Math.max(0.001, sorted[i + 1].time - sorted[i].time);
           const alpha = Math.max(0, Math.min(1, (time - sorted[i].time) / span));
-          const smoothAlpha = applyEasing(alpha, 'cubic');
+          const smoothAlpha = span <= 0.12 ? alpha : applyEasing(alpha, 'cubic');
           x = sorted[i].x + (sorted[i + 1].x - sorted[i].x) * smoothAlpha;
           y = sorted[i].y + (sorted[i + 1].y - sorted[i].y) * smoothAlpha;
           break;
@@ -107,11 +108,13 @@ function sampleCursorTrack(
     }
   }
 
+  const safeClickSpeed = Math.max(0.4, Math.min(2.5, Number.isFinite(clickSpeed) ? clickSpeed : 1));
+  const rippleDuration = 0.6 / safeClickSpeed;
   let rippleProgress: number | null = null;
   for (let i = sorted.length - 1; i >= 0; i--) {
     const pt = sorted[i];
-    if (pt.isClick && time >= pt.time && time - pt.time <= 0.6) {
-      rippleProgress = (time - pt.time) / 0.6;
+    if (pt.isClick && time >= pt.time && time - pt.time <= rippleDuration) {
+      rippleProgress = (time - pt.time) / rippleDuration;
       break;
     }
   }
@@ -129,9 +132,11 @@ export function computeCameraStateAtTime(
   time: number,
   segments: ZoomSegment[],
   cursorTrack?: CursorPoint[],
-  cursorTime?: number
+  cursorTime?: number,
+  clickSpeed = 1
 ): CameraState {
-  const tracked = sampleCursorTrack(cursorTime ?? time, cursorTrack);
+  const safeClickSpeed = Math.max(0.4, Math.min(2.5, Number.isFinite(clickSpeed) ? clickSpeed : 1));
+  const tracked = sampleCursorTrack(cursorTime ?? time, cursorTrack, safeClickSpeed);
 
   let scale = 1;
   let focusX = 0.5;
@@ -242,8 +247,9 @@ export function computeCameraStateAtTime(
 
       if (rippleProgress === null) {
         const sinceStart = time - seg.startTime;
-        if (sinceStart >= 0 && sinceStart <= 0.65) {
-          rippleProgress = sinceStart / 0.65;
+        const fallbackDur = 0.65 / safeClickSpeed;
+        if (sinceStart >= 0 && sinceStart <= fallbackDur) {
+          rippleProgress = sinceStart / fallbackDur;
         }
       }
       break;

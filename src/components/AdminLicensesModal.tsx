@@ -166,7 +166,7 @@ export const AdminLicensesModal: React.FC<AdminLicensesModalProps> = ({ onClose 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 dark:bg-black/80 backdrop-blur-xs p-4">
-      <div className="w-full max-w-2xl bg-[#F7F5F0] dark:bg-[#12151E] border border-[#D3CDC1] dark:border-[#252B3B] rounded-xl p-6 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
+      <div className="w-full max-w-2xl bg-[#F7F5F0] dark:bg-[#161D2E] border border-[#D3CDC1] dark:border-[#344263] rounded-xl p-6 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-[#3B5BDB] dark:text-[#4F6EF7]" />
@@ -182,14 +182,14 @@ export const AdminLicensesModal: React.FC<AdminLicensesModalProps> = ({ onClose 
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] rounded-lg hover:bg-[#EAE6DD] dark:hover:bg-[#1B202C] cursor-pointer"
+            className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] rounded-lg hover:bg-[#EAE6DD] dark:hover:bg-[#222B42] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {!user ? (
-          <div className="p-5 rounded-xl bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733] text-center space-y-3">
+          <div className="p-5 rounded-xl bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] text-center space-y-3">
             <p className="text-xs text-[#333740] dark:text-[#CBD5E1]">
               سجّل الدخول بحساب Google المصرّح له لإدارة المفاتيح في Firestore
               ومتابعة حالة تفعيل كل جهاز.
@@ -204,7 +204,7 @@ export const AdminLicensesModal: React.FC<AdminLicensesModalProps> = ({ onClose 
             </button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#EAE6DD] dark:bg-[#0B0D12] border border-[#D3CDC1] dark:border-[#222733]">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E]">
             <span className="text-xs text-[#333740] dark:text-[#CBD5E1]" dir="ltr">
               {user.email}
             </span>
@@ -224,7 +224,7 @@ export const AdminLicensesModal: React.FC<AdminLicensesModalProps> = ({ onClose 
                 <button
                   type="button"
                   onClick={handleCopyAll}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1A1C20] dark:text-[#CBD5E1] bg-[#F7F5F0] dark:bg-[#1B202C] hover:bg-[#DFDAD0] dark:hover:bg-[#252B3B] border border-[#D3CDC1] dark:border-transparent rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1A1C20] dark:text-[#CBD5E1] bg-[#F7F5F0] dark:bg-[#1D263B] hover:bg-[#DFDAD0] dark:hover:bg-[#26324E] border border-[#D3CDC1] dark:border-[#38476B] rounded-lg cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>{copiedAll ? 'تم النسخ!' : `نسخ المفاتيح (${rows.length || GENERATED_LICENSES_50.length})`}</span>
@@ -235,7 +235,7 @@ export const AdminLicensesModal: React.FC<AdminLicensesModalProps> = ({ onClose 
                 onClick={loadLicenses}
                 disabled={isBusy}
                 aria-label="Refresh"
-                className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] bg-[#F7F5F0] dark:bg-[#1B202C] border border-[#D3CDC1] dark:border-transparent rounded-lg cursor-pointer"
+                className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] bg-[#F7F5F0] dark:bg-[#1D263B] border border-[#D3CDC1] dark:border-[#38476B] rounded-lg cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
               </button>
@@ -243,7 +243,7 @@ export const AdminLicensesModal: React.FC<AdminLicensesModalProps> = ({ onClose 
                 type="button"
                 onClick={() => signOut(auth)}
                 aria-label="Sign out"
-                className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#B91C1C] dark:hover:text-[#FCA5A5] bg-[#F7F5F0] dark:bg-[#1B202C] border border-[#D3CDC1] dark:border-transparent rounded-lg cursor-pointer"
+                className="p-1.5 text-[#5F6570] dark:text-[#98A2B8] hover:text-[#B91C1C] dark:hover:text-[#FCA5A5] bg-[#F7F5F0] dark:bg-[#1D263B] border border-[#D3CDC1] dark:border-[#38476B] rounded-lg cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -265,7 +265,7 @@ export const AdminLicensesModal: React.FC<AdminLicensesModalProps> = ({ onClose 
         )}
 
         {rows.length > 0 && (
-          <div className="flex-1 overflow-y-auto border border-[#D3CDC1] dark:border-[#222733] rounded-lg divide-y divide-[#DDD8CE] dark:divide-[#1E2330] bg-[#EAE6DD] dark:bg-[#0B0D12]">
+          <div className="flex-1 overflow-y-auto border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg divide-y divide-[#DDD8CE] dark:divide-[#242E46] bg-[#EAE6DD] dark:bg-[#0D101A]">
             {rows.map((row) => (
               <div
                 key={row.key}

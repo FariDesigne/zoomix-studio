@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { Camera, X } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { InspectorSidebar } from './components/InspectorSidebar';
 import { LicenseModal } from './components/LicenseModal';
@@ -9,11 +9,13 @@ import { SaveProjectModal } from './components/SaveProjectModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { SourceHub } from './components/SourceHub';
 import { TimelineEditor, TransitionSlotSelection } from './components/TimelineEditor';
+import { ToastContainer } from './components/ToastContainer';
 import { TopBar } from './components/TopBar';
 import { probeVideoMetadata, RecorderOptions, useScreenRecorder } from './hooks/useScreenRecorder';
 import { useMediaOverlays } from './hooks/useMediaOverlays';
 import { useVideoExporter } from './hooks/useVideoExporter';
 import { AdminLicensesModal } from './components/AdminLicensesModal';
+import { isTauriRuntime, syncTauriAppLanguage } from './utils/tauriBridge';
 import {
   activateLicenseKey,
   hydrateAndSyncLicense,
@@ -125,7 +127,7 @@ export default function App() {
     }
   });
 
-  // Sync HTML dir, lang attributes, and Tauri native WebView locale preference
+  // Sync HTML dir and lang attributes
   useEffect(() => {
     document.documentElement.lang = lang === 'ar' ? 'ar-u-nu-latn' : 'en';
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -134,14 +136,6 @@ export default function App() {
     } catch {
       // Ignore storage restrictions
     }
-    const tauriInvoke = (
-      window as unknown as {
-        __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
-      }
-    ).__TAURI__?.core?.invoke;
-    if (typeof tauriInvoke === 'function') {
-      tauriInvoke('set_app_language', { lang }).catch(() => {});
-    }
   }, [lang]);
 
   // Sync Soft Daylight / Dark Theme across DOM, localStorage, and theme-color meta
@@ -149,7 +143,7 @@ export default function App() {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'light' ? '#EFECE6' : '#0B0D12');
+      metaTheme.setAttribute('content', theme === 'light' ? '#EFECE6' : '#07080D');
     }
     try {
       window.localStorage.setItem('zoomix_studio_theme_v1', theme);
@@ -179,10 +173,12 @@ export default function App() {
   const [mediaOverlays, setMediaOverlays] = useState<MediaOverlayLayer[]>([]);
   const [selectedMediaOverlayId, setSelectedMediaOverlayId] = useState<string | null>(null);
   const [keyboardTarget, setKeyboardTarget] = useState<
-    'clip' | 'zoom' | 'overlay' | 'media' | 'callout' | null
+    'clip' | 'zoom' | 'overlay' | 'media' | 'callout' | 'transition' | null
   >(null);
   const [activeTab, setActiveTab] = useState<InspectorTab>('zoom');
   const [isPickingFocus, setIsPickingFocus] = useState(false);
+  const [showDesktopCamPermModal, setShowDesktopCamPermModal] = useState(false);
+  const desktopCamPermResolverRef = useRef<((allowed: boolean) => void) | null>(null);
 
   const [frame, setFrame] = useState<FrameConfig>(DEFAULT_FRAME_CONFIG);
   const [background, setBackground] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_CONFIG);
@@ -234,6 +230,9 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [activeProjectName, setActiveProjectName] = useState<string>('');
   const [notifications, setNotifications] = useState<StudioNotification[]>([]);
+  const notificationsRef = useRef<StudioNotification[]>([]);
+  notificationsRef.current = notifications;
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
 
   // Undo / Redo History
   const [pastHistory, setPastHistory] = useState<EditorSnapshot[]>([]);
@@ -390,13 +389,66 @@ export default function App() {
     applySnapshot(nextSnap);
   }, [futureHistory, createSnapshot, applySnapshot]);
 
-  const pushNotice = useCallback((tone: StudioNotification['tone'], message: string) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setNotifications((prev) => [...prev.slice(-2), { id, tone, message }]);
+  const dismissNotice = useCallback((id: string) => {
+    const existingTimer = toastTimersRef.current.get(id);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      toastTimersRef.current.delete(id);
+    }
+    notificationsRef.current = notificationsRef.current.filter((n) => n.id !== id);
+    setNotifications(notificationsRef.current);
   }, []);
 
-  const dismissNotice = useCallback((id: string) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
+  const pushNotice = useCallback(
+    (tone: StudioNotification['tone'], message: string) => {
+      const normalized = message.trim();
+      if (!normalized) return;
+
+      const existing = notificationsRef.current.find(
+        (n) => n.tone === tone && n.message === normalized
+      );
+
+      if (existing) {
+        const prevTimer = toastTimersRef.current.get(existing.id);
+        if (prevTimer !== undefined) {
+          window.clearTimeout(prevTimer);
+        }
+        const refreshedTimer = window.setTimeout(() => {
+          dismissNotice(existing.id);
+        }, 4000);
+        toastTimersRef.current.set(existing.id, refreshedTimer);
+        return;
+      }
+
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const current = notificationsRef.current;
+      const evicted = current.length >= 3 ? current.slice(0, current.length - 2) : [];
+      evicted.forEach((item) => {
+        const oldTimer = toastTimersRef.current.get(item.id);
+        if (oldTimer !== undefined) {
+          window.clearTimeout(oldTimer);
+          toastTimersRef.current.delete(item.id);
+        }
+      });
+
+      const nextList = [...current.slice(-2), { id, tone, message: normalized }];
+      notificationsRef.current = nextList;
+      setNotifications(nextList);
+
+      const timerId = window.setTimeout(() => {
+        dismissNotice(id);
+      }, 4000);
+      toastTimersRef.current.set(id, timerId);
+    },
+    [dismissNotice]
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
   }, []);
 
   const refreshSavedProjects = useCallback(async () => {
@@ -965,6 +1017,56 @@ export default function App() {
     [isPro, pushNotice, recorder, t.recordingLimitReachedNotice]
   );
 
+  // Keep Tauri WebView2 locale synchronized with UI language (auto-relaunch when idle in release builds)
+  const sourcePresenceRef = useRef(false);
+  sourcePresenceRef.current = Boolean(source);
+  const recorderBusyRef = useRef(false);
+  recorderBusyRef.current = Boolean(recorder.isRecording || recorder.countdown !== null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let cancelled = false;
+    const isIdle = !sourcePresenceRef.current && !recorderBusyRef.current;
+    let canAttemptRelaunch = isIdle;
+    const guardKey = 'zoomix_lang_relaunch_guard_v1';
+
+    if (canAttemptRelaunch) {
+      try {
+        const rawGuard = window.localStorage.getItem(guardKey);
+        if (rawGuard) {
+          const [prevLang, prevTsRaw] = rawGuard.split(':');
+          const prevTs = Number(prevTsRaw);
+          if (prevLang === lang && Number.isFinite(prevTs) && Date.now() - prevTs < 5000) {
+            canAttemptRelaunch = false;
+          }
+        }
+        if (canAttemptRelaunch) {
+          window.localStorage.setItem(guardKey, `${lang}:${Date.now()}`);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+
+    syncTauriAppLanguage(lang, canAttemptRelaunch).then((res) => {
+      if (cancelled || !res) return;
+      if (!res.restarting && canAttemptRelaunch) {
+        try {
+          window.localStorage.removeItem(guardKey);
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
+      if (res.needsRestart && !res.restarting) {
+        pushNotice('info', translations[lang].langRestartRequiredNotice);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [lang, pushNotice]);
+
   // Video Exporter Hook
   const exporter = useVideoExporter();
 
@@ -974,6 +1076,12 @@ export default function App() {
       const url = URL.createObjectURL(file);
       try {
         const meta = await probeVideoMetadata(url, 5);
+        if (!isPro && meta.duration > 60.5) {
+          URL.revokeObjectURL(url);
+          pushNotice('warning', t.importDurationLimitNotice);
+          openLicenseModal(t.uploadDurationProFeature);
+          return;
+        }
         handleLoadNewSource(
           {
             url,
@@ -991,7 +1099,15 @@ export default function App() {
         pushNotice('error', t.fileDecodeError);
       }
     },
-    [handleLoadNewSource, pushNotice, t.fileDecodeError]
+    [
+      handleLoadNewSource,
+      isPro,
+      openLicenseModal,
+      pushNotice,
+      t.fileDecodeError,
+      t.importDurationLimitNotice,
+      t.uploadDurationProFeature,
+    ]
   );
 
   // Instant Interactive Sample Walkthrough
@@ -1848,7 +1964,7 @@ export default function App() {
   // Zoomix Cut & Edge Transition Update
   const handleUpdateClipTransition = useCallback(
     (clipId: string, edge: 'in' | 'out', config: ZoomTransitionConfig) => {
-      recordUndoCheckpoint(200);
+      recordUndoCheckpoint(450);
       setClipSegments((prev) =>
         prev.map((c) => {
           if (c.id !== clipId) return c;
@@ -1861,8 +1977,114 @@ export default function App() {
     [recordUndoCheckpoint]
   );
 
+  const handleClearClipTransition = useCallback(
+    (clipId: string, edge: 'in' | 'out') => {
+      recordUndoCheckpoint();
+      setClipSegments((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c;
+          return edge === 'out'
+            ? {
+                ...c,
+                transitionOut: {
+                  type: 'none',
+                  duration: c.transitionOut?.duration || 0.55,
+                },
+              }
+            : {
+                ...c,
+                transitionIn: {
+                  type: 'none',
+                  duration: c.transitionIn?.duration || 0.55,
+                },
+              };
+        })
+      );
+    },
+    [recordUndoCheckpoint]
+  );
+
+  const handleAddTransitionAtPlayhead = useCallback(() => {
+    if (!source || clipSegments.length === 0) return;
+    const spans = buildEditedClipSpans(clipSegments);
+    if (spans.length === 0) return;
+
+    const candidates: { time: number; slot: TransitionSlotSelection }[] = [
+      { time: 0, slot: { clipId: spans[0].clip.id, edge: 'in' } },
+      ...spans.slice(1).map((sp, idx) => ({
+        time: sp.editedStart,
+        slot: { clipId: sp.clip.id, edge: 'in' as const, seamIndex: idx + 1 },
+      })),
+      {
+        time: editedDuration,
+        slot: { clipId: spans[spans.length - 1].clip.id, edge: 'out' },
+      },
+    ];
+
+    let best = candidates[0];
+    let bestDist = Math.abs(currentTime - best.time);
+    for (let i = 1; i < candidates.length; i++) {
+      const dist = Math.abs(currentTime - candidates[i].time);
+      if (dist < bestDist) {
+        best = candidates[i];
+        bestDist = dist;
+      }
+    }
+
+    const targetClip = clipSegments.find((c) => c.id === best.slot.clipId);
+    const existingCfg =
+      best.slot.edge === 'out' ? targetClip?.transitionOut : targetClip?.transitionIn;
+
+    if (!existingCfg || existingCfg.type === 'none') {
+      handleUpdateClipTransition(best.slot.clipId, best.slot.edge, {
+        type: best.slot.edge === 'out' ? 'zoom-out-reveal' : 'zoom-in-punch',
+        duration: existingCfg?.duration || 0.55,
+      });
+    }
+
+    setSelectedTransition(best.slot);
+    setSelectedSegmentId(null);
+    setSelectedOverlayId(null);
+    setSelectedCalloutId(null);
+    setSelectedMediaOverlayId(null);
+    setKeyboardTarget('transition');
+    setIsPickingFocus(false);
+    setActiveTab('effects');
+  }, [source, clipSegments, editedDuration, currentTime, handleUpdateClipTransition]);
+
+  const ensureDesktopCameraPermission = useCallback(async (): Promise<boolean> => {
+    if (!isTauriRuntime()) return true;
+    try {
+      if (window.localStorage.getItem('zoomix_desktop_cam_perm_v1') === 'granted') {
+        return true;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return new Promise<boolean>((resolve) => {
+      desktopCamPermResolverRef.current = resolve;
+      setShowDesktopCamPermModal(true);
+    });
+  }, []);
+
+  const resolveDesktopCameraPermission = useCallback((allowed: boolean) => {
+    if (allowed) {
+      try {
+        window.localStorage.setItem('zoomix_desktop_cam_perm_v1', 'granted');
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    setShowDesktopCamPermModal(false);
+    const resolver = desktopCamPermResolverRef.current;
+    desktopCamPermResolverRef.current = null;
+    resolver?.(allowed);
+  }, []);
+
   // Media Overlay Layer CRUD (Webcam / Image / Video)
   const handleAddWebcamOverlay = useCallback(async () => {
+    const allowed = await ensureDesktopCameraPermission();
+    if (!allowed) return;
     const existingLive = mediaOverlays.find((l) => l.kind === 'webcam' && !l.url);
     await mediaOverlayMgr.startWebcam(existingLive?.deviceId);
     if (source) {
@@ -1901,7 +2123,14 @@ export default function App() {
     };
     setMediaOverlays((prev) => [...prev, newLayer]);
     setSelectedMediaOverlayId(newLayer.id);
-  }, [mediaOverlays, mediaOverlayMgr, source, recordUndoCheckpoint, t.mediaOverlayWebcamTag]);
+  }, [
+    ensureDesktopCameraPermission,
+    mediaOverlays,
+    mediaOverlayMgr,
+    source,
+    recordUndoCheckpoint,
+    t.mediaOverlayWebcamTag,
+  ]);
 
   const handleStopWebcamOverlay = useCallback(() => {
     mediaOverlayMgr.stopWebcam();
@@ -1912,12 +2141,14 @@ export default function App() {
 
   const handleSwitchCamera = useCallback(
     async (deviceId: string) => {
+      const allowed = await ensureDesktopCameraPermission();
+      if (!allowed) return;
       await mediaOverlayMgr.startWebcam(deviceId);
       setMediaOverlays((prev) =>
         prev.map((l) => (l.kind === 'webcam' && !l.url ? { ...l, deviceId } : l))
       );
     },
-    [mediaOverlayMgr]
+    [ensureDesktopCameraPermission, mediaOverlayMgr]
   );
 
   const handleUploadMediaOverlayImage = useCallback(
@@ -2096,15 +2327,27 @@ export default function App() {
   // Clip Split / Trim / Delete
   const handleSplitAtPlayhead = useCallback(() => {
     if (!source) return;
+    const prevSpans = buildEditedClipSpans(clipSegments);
+    const prevLastId = prevSpans[prevSpans.length - 1]?.clip.id;
     const nextClips = splitClipAtEditedTime(clipSegments, currentTime);
     if (!nextClips) return;
     recordUndoCheckpoint();
     const spans = buildEditedClipSpans(nextClips);
     const rightSpan = spans.find((s) => s.editedStart >= currentTime - 0.05) || spans[spans.length - 1];
+    const newLastId = spans[spans.length - 1]?.clip.id;
     setClipSegments(nextClips);
     setSelectedClipId(rightSpan?.clip.id || null);
+    if (
+      selectedTransition &&
+      selectedTransition.edge === 'out' &&
+      selectedTransition.clipId === prevLastId &&
+      newLastId &&
+      newLastId !== prevLastId
+    ) {
+      setSelectedTransition({ clipId: newLastId, edge: 'out' });
+    }
     setKeyboardTarget('clip');
-  }, [source, clipSegments, currentTime, recordUndoCheckpoint]);
+  }, [source, clipSegments, currentTime, recordUndoCheckpoint, selectedTransition]);
 
   const handleTrimClip = useCallback(
     (clipId: string, edge: 'left' | 'right', nextSourceBoundary: number) => {
@@ -2205,7 +2448,8 @@ export default function App() {
         showSourceModal ||
         showLicenseModal ||
         showSaveModal ||
-        showShortcutsModal
+        showShortcutsModal ||
+        showDesktopCamPermModal
       ) {
         return;
       }
@@ -2238,6 +2482,13 @@ export default function App() {
       }
 
       if (!isTextField && (e.code === 'Delete' || e.code === 'Backspace')) {
+        if (keyboardTarget === 'transition' && selectedTransition) {
+          e.preventDefault();
+          handleClearClipTransition(selectedTransition.clipId, selectedTransition.edge);
+          setSelectedTransition(null);
+          setKeyboardTarget(null);
+          return;
+        }
         if (keyboardTarget === 'callout' && selectedCalloutId) {
           e.preventDefault();
           handleDeleteCallout(selectedCalloutId);
@@ -2251,6 +2502,13 @@ export default function App() {
         if (keyboardTarget === 'clip' && selectedClipId && clipSegments.length > 1) {
           e.preventDefault();
           handleDeleteClip(selectedClipId);
+          return;
+        }
+        if (selectedTransition) {
+          e.preventDefault();
+          handleClearClipTransition(selectedTransition.clipId, selectedTransition.edge);
+          setSelectedTransition(null);
+          setKeyboardTarget(null);
           return;
         }
         if (selectedCalloutId) {
@@ -2327,10 +2585,12 @@ export default function App() {
     showLicenseModal,
     showSaveModal,
     showShortcutsModal,
+    showDesktopCamPermModal,
     isPickingFocus,
     keyboardTarget,
     shortcuts,
     editedDuration,
+    selectedTransition,
     selectedCalloutId,
     selectedMediaOverlayId,
     selectedOverlayId,
@@ -2343,6 +2603,7 @@ export default function App() {
     handleAddZoomAtPlayhead,
     handleUndo,
     handleRedo,
+    handleClearClipTransition,
     handleDeleteCallout,
     handleDeleteMediaOverlay,
     handleDeleteOverlay,
@@ -2365,7 +2626,7 @@ export default function App() {
     mediaOverlays.find((m) => m.id === selectedMediaOverlayId) || null;
 
   return (
-    <div className="min-h-screen h-screen flex flex-col bg-[#EFECE6] text-[#1A1C20] dark:bg-[#0B0D12] dark:text-[#F1F3F8] overflow-hidden transition-colors duration-150">
+    <div className="min-h-screen h-screen flex flex-col bg-[#EFECE6] text-[#1A1C20] dark:bg-[#07080D] dark:text-[#F1F3F8] overflow-hidden transition-colors duration-150">
       {/* Hidden background music audio element */}
       <audio ref={bgmAudioRef} preload="auto" className="hidden" />
 
@@ -2420,37 +2681,12 @@ export default function App() {
         onOpenLicense={() => openLicenseModal()}
       />
 
-      {/* Diagnostic / Compatibility Notices */}
-      {notifications.length > 0 && (
-        <div className="bg-[#F7F5F0] border-b border-[#DDD8CE] dark:bg-[#141822] dark:border-[#252B3B] px-5 py-2 space-y-1.5 shrink-0">
-          {notifications.map((n) => (
-            <div
-              key={n.id}
-              className="flex items-center justify-between gap-3 text-xs leading-relaxed"
-            >
-              <div
-                className={`flex items-center gap-2 ${
-                  n.tone === 'success'
-                    ? 'text-[#15803D] dark:text-[#4ADE80]'
-                    : n.tone === 'error'
-                    ? 'text-[#B91C1C] dark:text-[#FCA5A5]'
-                    : 'text-[#B45309] dark:text-[#FCD34D]'
-                }`}
-              >
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{n.message}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => dismissNotice(n.id)}
-                className="text-[#5F6570] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-white p-1 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Floating Compact Toast Notifications (anchored below the header logo) */}
+      <ToastContainer
+        notifications={notifications}
+        closeLabel={t.closeBtn}
+        onDismiss={dismissNotice}
+      />
 
       {/* Main Studio Workspace */}
       {!source ? (
@@ -2632,10 +2868,23 @@ export default function App() {
                   setSelectedOverlayId(null);
                   setSelectedCalloutId(null);
                   setSelectedMediaOverlayId(null);
+                  setKeyboardTarget('transition');
                   setIsPickingFocus(false);
-                  setActiveTab('zoom');
+                  setActiveTab('effects');
                 }
               }}
+              onClearTransition={(clipId, edge) => {
+                handleClearClipTransition(clipId, edge);
+                if (
+                  selectedTransition?.clipId === clipId &&
+                  selectedTransition?.edge === edge
+                ) {
+                  setSelectedTransition(null);
+                  setKeyboardTarget((curr) => (curr === 'transition' ? null : curr));
+                }
+              }}
+              onUpdateTransition={handleUpdateClipTransition}
+              onAddTransitionAtPlayhead={handleAddTransitionAtPlayhead}
               onSplitAtPlayhead={handleSplitAtPlayhead}
               onTrimClip={handleTrimClip}
               onDeleteClip={handleDeleteClip}
@@ -2715,6 +2964,7 @@ export default function App() {
             onChangeTab={setActiveTab}
             duration={editedDuration}
             currentTime={currentTime}
+            isPlaying={isPlaying}
             sourceWidth={source.width}
             sourceHeight={source.height}
             clipSegments={clipSegments}
@@ -2761,11 +3011,6 @@ export default function App() {
               setBackground((prev) => ({ ...prev, ...patch }));
             }}
             onUploadBgImage={handleUploadBgImage}
-            cursor={cursor}
-            onUpdateCursor={(patch) => {
-              recordUndoCheckpoint(450);
-              setCursor((prev) => ({ ...prev, ...patch }));
-            }}
             cursorTrackCount={source.cursorTrack?.length || 0}
             selectedOverlay={selectedOverlay}
             onUpdateOverlay={handleUpdateOverlay}
@@ -2942,6 +3187,59 @@ export default function App() {
             setLockedFeatureName(null);
           }}
         />
+      )}
+
+      {/* Branded Desktop Camera Permission Dialog (replaces http://tauri.localhost) */}
+      {showDesktopCamPermModal && (
+        <div
+          onClick={() => resolveDesktopCameraPermission(false)}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 dark:bg-black/75 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#F7F5F0] border border-[#DDD8CE] dark:bg-[#161D2E] dark:border-[#344263] shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#4F6EF7]/15 border border-[#4F6EF7]/30 flex items-center justify-center shrink-0">
+                  <Camera className="w-4 h-4 text-[#4F6EF7]" />
+                </div>
+                <h3 className="text-sm font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">
+                  {t.desktopCamPermTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => resolveDesktopCameraPermission(false)}
+                aria-label={t.closeBtn}
+                className="p-1 rounded-lg text-[#5F6570] hover:text-[#1A1C20] dark:text-[#98A2B8] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#4A4F5A] dark:text-[#CBD5E1] leading-relaxed">
+              {t.desktopCamPermBody}
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => resolveDesktopCameraPermission(false)}
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#333740] border border-[#D3CDC1] dark:bg-[#1D263B] dark:hover:bg-[#26324E] dark:text-[#CBD5E1] dark:border-[#38476B] transition-colors cursor-pointer"
+              >
+                {t.desktopCamPermDeny}
+              </button>
+              <button
+                type="button"
+                onClick={() => resolveDesktopCameraPermission(true)}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#4F6EF7] hover:bg-[#3F5EE6] text-white transition-colors cursor-pointer"
+              >
+                {t.desktopCamPermAllow}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Hidden Admin Batch Seeder Modal (?admin=licenses) */}
