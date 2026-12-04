@@ -2092,13 +2092,13 @@ mod window_title_sanitizer {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
+        BeginPaint, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW,
         CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC,
-        InvalidateRect, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
+        InvalidateRect, ReleaseDC, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
         BITMAPINFOHEADER, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
         DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE,
         DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_SEMIBOLD, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
-        PAINTSTRUCT, PS_SOLID, RGBQUAD, TRANSPARENT,
+        PAINTSTRUCT, RGBQUAD, TRANSPARENT,
     };
     use windows_sys::Win32::Storage::Xps::PrintWindow;
     use windows_sys::Win32::System::LibraryLoader::{
@@ -2335,7 +2335,7 @@ mod window_title_sanitizer {
                     let usable_h = (rc.bottom - rc.top - div_h).max(20);
                     let badge_sz = (22.0 * scale).round().clamp(18.0, 44.0) as i32;
                     let badge_top = rc.top + (usable_h - badge_sz) / 2;
-                    let badge_rad = (7.0 * scale).round().clamp(5.0, 14.0) as i32;
+                    let badge_bottom = badge_top + badge_sz;
                     let gap = (10.0 * scale).round().clamp(6.0, 20.0) as i32;
 
                     let (badge_left, badge_right, mut text_rc) = if cfg.text_is_en {
@@ -2366,37 +2366,49 @@ mod window_title_sanitizer {
                         )
                     };
 
+                    // Crisp 2px-rounded [Z] badge rendered purely with FillRect (avoids PS_SOLID/CreatePen type mismatch)
+                    let border_brush = CreateSolidBrush(rgb_to_colorref([114, 142, 255]));
+                    if !border_brush.is_null() {
+                        let r1 = RECT {
+                            left: badge_left,
+                            top: badge_top + 2,
+                            right: badge_right,
+                            bottom: badge_bottom - 2,
+                        };
+                        let r2 = RECT {
+                            left: badge_left + 2,
+                            top: badge_top,
+                            right: badge_right - 2,
+                            bottom: badge_bottom,
+                        };
+                        let r3 = RECT {
+                            left: badge_left + 1,
+                            top: badge_top + 1,
+                            right: badge_right - 1,
+                            bottom: badge_bottom - 1,
+                        };
+                        let _ = FillRect(hdc, &r1, border_brush);
+                        let _ = FillRect(hdc, &r2, border_brush);
+                        let _ = FillRect(hdc, &r3, border_brush);
+                        let _ = DeleteObject(border_brush as HGDIOBJ);
+                    }
+
                     let badge_brush = CreateSolidBrush(rgb_to_colorref([79, 110, 247]));
-                    let badge_pen = CreatePen(PS_SOLID, 1, rgb_to_colorref([114, 142, 255]));
-                    let old_b = if !badge_brush.is_null() {
-                        SelectObject(hdc, badge_brush as HGDIOBJ)
-                    } else {
-                        std::ptr::null_mut()
-                    };
-                    let old_p = if !badge_pen.is_null() {
-                        SelectObject(hdc, badge_pen as HGDIOBJ)
-                    } else {
-                        std::ptr::null_mut()
-                    };
-                    let _ = RoundRect(
-                        hdc,
-                        badge_left,
-                        badge_top,
-                        badge_right,
-                        badge_top + badge_sz,
-                        badge_rad,
-                        badge_rad,
-                    );
-                    if !old_p.is_null() {
-                        let _ = SelectObject(hdc, old_p);
-                    }
-                    if !old_b.is_null() {
-                        let _ = SelectObject(hdc, old_b);
-                    }
-                    if !badge_pen.is_null() {
-                        let _ = DeleteObject(badge_pen as HGDIOBJ);
-                    }
                     if !badge_brush.is_null() {
+                        let ir1 = RECT {
+                            left: badge_left + 1,
+                            top: badge_top + 2,
+                            right: badge_right - 1,
+                            bottom: badge_bottom - 2,
+                        };
+                        let ir2 = RECT {
+                            left: badge_left + 2,
+                            top: badge_top + 1,
+                            right: badge_right - 2,
+                            bottom: badge_bottom - 1,
+                        };
+                        let _ = FillRect(hdc, &ir1, badge_brush);
+                        let _ = FillRect(hdc, &ir2, badge_brush);
                         let _ = DeleteObject(badge_brush as HGDIOBJ);
                     }
 
@@ -2417,7 +2429,7 @@ mod window_title_sanitizer {
                         OUT_DEFAULT_PRECIS as u32,
                         CLIP_DEFAULT_PRECIS as u32,
                         CLEARTYPE_QUALITY as u32,
-                        (DEFAULT_PITCH | FF_DONTCARE) as u32,
+                        (DEFAULT_PITCH as u32) | (FF_DONTCARE as u32),
                         face.as_ptr(),
                     );
                     let old_z_font = if !z_font.is_null() {
@@ -2430,12 +2442,12 @@ mod window_title_sanitizer {
                         left: badge_left,
                         top: badge_top,
                         right: badge_right,
-                        bottom: badge_top + badge_sz,
+                        bottom: badge_bottom,
                     };
-                    let z_wide: Vec<u16> = "Z\0".encode_utf16().collect();
+                    let mut z_wide: Vec<u16> = "Z\0".encode_utf16().collect();
                     let _ = DrawTextW(
                         hdc,
-                        z_wide.as_ptr(),
+                        z_wide.as_mut_ptr(),
                         -1,
                         &mut badge_rc,
                         (DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX) as u32,
@@ -2461,7 +2473,7 @@ mod window_title_sanitizer {
                         OUT_DEFAULT_PRECIS as u32,
                         CLIP_DEFAULT_PRECIS as u32,
                         CLEARTYPE_QUALITY as u32,
-                        (DEFAULT_PITCH | FF_DONTCARE) as u32,
+                        (DEFAULT_PITCH as u32) | (FF_DONTCARE as u32),
                         face.as_ptr(),
                     );
                     let old_font = if !font.is_null() {
@@ -2477,14 +2489,14 @@ mod window_title_sanitizer {
                     } else {
                         "اختر ما تريد مشاركته — Zoomix Studio\0"
                     };
-                    let wide: Vec<u16> = label.encode_utf16().collect();
+                    let mut wide: Vec<u16> = label.encode_utf16().collect();
                     let fmt = if cfg.text_is_en {
                         (DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX) as u32
                     } else {
                         (DT_RIGHT | DT_RTLREADING | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX)
                             as u32
                     };
-                    let _ = DrawTextW(hdc, wide.as_ptr(), -1, &mut text_rc, fmt);
+                    let _ = DrawTextW(hdc, wide.as_mut_ptr(), -1, &mut text_rc, fmt);
 
                     if !old_font.is_null() {
                         let _ = SelectObject(hdc, old_font);
