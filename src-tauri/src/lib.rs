@@ -1032,12 +1032,763 @@ fn ensure_overlay_window(app: &AppHandle, state: &TrackerState) {
 }
 
 #[cfg(windows)]
-fn ensure_overlay_window(_app: &AppHandle, _state: &TrackerState) {
-    // Windows transforms the real hardware cursor directly via CreateIconIndirect + SetSystemCursor.
-    // Skipping a fullscreen transparent WebView2 overlay prevents invisible-cursor and click-blocking bugs.
+mod windows_click_overlay {
+    use super::{platform_cursor, TrackerState};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+        SelectObject, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS, HGDIOBJ,
+        RGBQUAD,
+    };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+        PeekMessageW, RegisterClassExW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
+        TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTTRANSPARENT, HWND_TOPMOST,
+        MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+        WNDCLASSEXW, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    };
+
+    static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static OVERLAY_THREAD_RUNNING: AtomicBool = AtomicBool::new(false);
+    static OVERLAY_GEN: AtomicU64 = AtomicU64::new(0);
+    static OVERLAY_CLASS_REGISTERED: OnceLock<bool> = OnceLock::new();
+
+    const BI_RGB_COMP: u32 = 0;
+    const ULW_ALPHA_FLAG: u32 = 2;
+    const WDA_EXCLUDEFROMCAPTURE_FLAG: u32 = 0x0000_0011;
+    const MA_NOACTIVATE_CODE: LRESULT = 3;
+
+    unsafe extern "system" fn overlay_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+            WM_MOUSEACTIVATE => MA_NOACTIVATE_CODE,
+            WM_ERASEBKGND => 1,
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    fn ensure_overlay_class() -> bool {
+        *OVERLAY_CLASS_REGISTERED.get_or_init(|| unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let class_name: Vec<u16> = "ZoomixLiveClickHaloWnd\0".encode_utf16().collect();
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(overlay_wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinst,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+                hIconSm: std::ptr::null_mut(),
+            };
+            RegisterClassExW(&wc) != 0
+        })
+    }
+
+    unsafe fn create_overlay_hwnd(dim: i32) -> HWND {
+        if !ensure_overlay_class() {
+            return std::ptr::null_mut();
+        }
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let class_name: Vec<u16> = "ZoomixLiveClickHaloWnd\0".encode_utf16().collect();
+        let title: Vec<u16> = "Zoomix Click Overlay\0".encode_utf16().collect();
+        let hwnd = CreateWindowExW(
+            WS_EX_LAYERED
+                | WS_EX_TRANSPARENT
+                | WS_EX_NOACTIVATE
+                | WS_EX_TOOLWINDOW
+                | WS_EX_TOPMOST,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            dim,
+            dim,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        );
+        if !hwnd.is_null() {
+            // Exclude live visual halo from capture so raw recording remains clean and editable
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE_FLAG);
+        }
+        hwnd
+    }
+
+    fn pump_messages() {
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                let _ = TranslateMessage(&msg);
+                let _ = DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    fn parse_hex_rgb(hex: &str) -> [u8; 3] {
+        let clean = hex.trim().trim_start_matches('#');
+        if clean.len() == 3 {
+            let bytes = clean.as_bytes();
+            let expand = |b: u8| -> Option<u8> {
+                let s = std::str::from_utf8(&[b, b]).ok()?;
+                u8::from_str_radix(s, 16).ok()
+            };
+            if let (Some(r), Some(g), Some(b)) =
+                (expand(bytes[0]), expand(bytes[1]), expand(bytes[2]))
+            {
+                return [r, g, b];
+            }
+        } else if clean.len() >= 6 {
+            if let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&clean[0..2], 16),
+                u8::from_str_radix(&clean[2..4], 16),
+                u8::from_str_radix(&clean[4..6], 16),
+            ) {
+                return [r, g, b];
+            }
+        }
+        [250, 204, 21]
+    }
+
+    #[inline]
+    fn blend_premul_pixel(buf: &mut [u8], dim: i32, x: i32, y: i32, rgb: [u8; 3], a_in: f32) {
+        if x < 0 || y < 0 || x >= dim || y >= dim {
+            return;
+        }
+        let a = a_in.clamp(0.0, 1.0);
+        if a <= 0.002 {
+            return;
+        }
+        let idx = ((y as usize) * (dim as usize) + (x as usize)) * 4;
+        let inv = 1.0 - a;
+        let sr = (rgb[0] as f32) * a;
+        let sg = (rgb[1] as f32) * a;
+        let sb = (rgb[2] as f32) * a;
+        let db = buf[idx] as f32;
+        let dg = buf[idx + 1] as f32;
+        let dr = buf[idx + 2] as f32;
+        let da = buf[idx + 3] as f32;
+        buf[idx] = (sb + db * inv).round().clamp(0.0, 255.0) as u8;
+        buf[idx + 1] = (sg + dg * inv).round().clamp(0.0, 255.0) as u8;
+        buf[idx + 2] = (sr + dr * inv).round().clamp(0.0, 255.0) as u8;
+        buf[idx + 3] = (a * 255.0 + da * inv).round().clamp(0.0, 255.0) as u8;
+    }
+
+    fn draw_filled_circle(
+        buf: &mut [u8],
+        dim: i32,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        if radius <= 0.1 || alpha <= 0.002 {
+            return;
+        }
+        let min_x = (cx - radius - 1.5).floor().max(0.0) as i32;
+        let max_x = (cx + radius + 1.5).ceil().min((dim - 1) as f32) as i32;
+        let min_y = (cy - radius - 1.5).floor().max(0.0) as i32;
+        let max_y = (cy + radius + 1.5).ceil().min((dim - 1) as f32) as i32;
+
+        for y in min_y..=max_y {
+            let dy = (y as f32 + 0.5) - cy;
+            for x in min_x..=max_x {
+                let dx = (x as f32 + 0.5) - cx;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= radius + 0.8 {
+                    let cov = (radius + 0.8 - d).clamp(0.0, 1.0);
+                    blend_premul_pixel(buf, dim, x, y, rgb, alpha * cov);
+                }
+            }
+        }
+    }
+
+    fn draw_radial_glow(
+        buf: &mut [u8],
+        dim: i32,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        rgb: [u8; 3],
+        center_alpha: f32,
+        mid_alpha: f32,
+    ) {
+        if radius <= 1.0 || (center_alpha <= 0.002 && mid_alpha <= 0.002) {
+            return;
+        }
+        let min_x = (cx - radius - 1.0).floor().max(0.0) as i32;
+        let max_x = (cx + radius + 1.0).ceil().min((dim - 1) as f32) as i32;
+        let min_y = (cy - radius - 1.0).floor().max(0.0) as i32;
+        let max_y = (cy + radius + 1.0).ceil().min((dim - 1) as f32) as i32;
+
+        for y in min_y..=max_y {
+            let dy = (y as f32 + 0.5) - cy;
+            for x in min_x..=max_x {
+                let dx = (x as f32 + 0.5) - cx;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= radius {
+                    let t = d / radius;
+                    let a = if t < 0.6 {
+                        let k = t / 0.6;
+                        center_alpha * (1.0 - k) + mid_alpha * k
+                    } else {
+                        let k = (t - 0.6) / 0.4;
+                        mid_alpha * (1.0 - k)
+                    };
+                    blend_premul_pixel(buf, dim, x, y, rgb, a);
+                }
+            }
+        }
+    }
+
+    fn draw_ring_band(
+        buf: &mut [u8],
+        dim: i32,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        stroke_w: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        if radius <= 0.5 || alpha <= 0.002 {
+            return;
+        }
+        let half_w = (stroke_w * 0.5).max(0.65);
+        let max_r = radius + half_w + 1.0;
+        let min_x = (cx - max_r).floor().max(0.0) as i32;
+        let max_x = (cx + max_r).ceil().min((dim - 1) as f32) as i32;
+        let min_y = (cy - max_r).floor().max(0.0) as i32;
+        let max_y = (cy + max_r).ceil().min((dim - 1) as f32) as i32;
+
+        for y in min_y..=max_y {
+            let dy = (y as f32 + 0.5) - cy;
+            for x in min_x..=max_x {
+                let dx = (x as f32 + 0.5) - cx;
+                let d = (dx * dx + dy * dy).sqrt();
+                let dist_to_ring = (d - radius).abs();
+                if dist_to_ring <= half_w + 0.85 {
+                    let cov = (half_w + 0.85 - dist_to_ring).clamp(0.0, 1.0);
+                    blend_premul_pixel(buf, dim, x, y, rgb, alpha * cov);
+                }
+            }
+        }
+    }
+
+    fn draw_diffusion_band(
+        buf: &mut [u8],
+        dim: i32,
+        cx: f32,
+        cy: f32,
+        outer_r: f32,
+        rgb: [u8; 3],
+        fade: f32,
+    ) {
+        if outer_r <= 1.0 || fade <= 0.002 {
+            return;
+        }
+        let min_x = (cx - outer_r - 1.0).floor().max(0.0) as i32;
+        let max_x = (cx + outer_r + 1.0).ceil().min((dim - 1) as f32) as i32;
+        let min_y = (cy - outer_r - 1.0).floor().max(0.0) as i32;
+        let max_y = (cy + outer_r + 1.0).ceil().min((dim - 1) as f32) as i32;
+
+        for y in min_y..=max_y {
+            let dy = (y as f32 + 0.5) - cy;
+            for x in min_x..=max_x {
+                let dx = (x as f32 + 0.5) - cx;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= outer_r && d >= outer_r * 0.15 {
+                    let t = d / outer_r;
+                    let a = if t < 0.6 {
+                        let k = (t - 0.15) / 0.45;
+                        fade * 0.42 * k
+                    } else if t < 0.85 {
+                        let k = (t - 0.6) / 0.25;
+                        fade * (0.42 * (1.0 - k) + 0.68 * k)
+                    } else {
+                        let k = (t - 0.85) / 0.15;
+                        fade * 0.68 * (1.0 - k)
+                    };
+                    blend_premul_pixel(buf, dim, x, y, rgb, a);
+                }
+            }
+        }
+    }
+
+    fn draw_capsule_line(
+        buf: &mut [u8],
+        dim: i32,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        stroke_w: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        if alpha <= 0.002 {
+            return;
+        }
+        let half_w = (stroke_w * 0.5).max(0.65);
+        let pad = half_w + 1.2;
+        let min_x = x0.min(x1) - pad;
+        let max_x = x0.max(x1) + pad;
+        let min_y = y0.min(y1) - pad;
+        let max_y = y0.max(y1) + pad;
+
+        let ix0 = min_x.floor().max(0.0) as i32;
+        let ix1 = max_x.ceil().min((dim - 1) as f32) as i32;
+        let iy0 = min_y.floor().max(0.0) as i32;
+        let iy1 = max_y.ceil().min((dim - 1) as f32) as i32;
+
+        let vx = x1 - x0;
+        let vy = y1 - y0;
+        let len_sq = vx * vx + vy * vy;
+
+        for y in iy0..=iy1 {
+            let py = y as f32 + 0.5;
+            for x in ix0..=ix1 {
+                let px = x as f32 + 0.5;
+                let t = if len_sq > 1e-5 {
+                    (((px - x0) * vx + (py - y0) * vy) / len_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let dx = px - (x0 + t * vx);
+                let dy = py - (y0 + t * vy);
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= half_w + 0.85 {
+                    let cov = (half_w + 0.85 - d).clamp(0.0, 1.0);
+                    blend_premul_pixel(buf, dim, x, y, rgb, alpha * cov);
+                }
+            }
+        }
+    }
+
+    pub fn start(state: TrackerState) {
+        let was_active = OVERLAY_ACTIVE.swap(true, Ordering::SeqCst);
+        if was_active && OVERLAY_THREAD_RUNNING.load(Ordering::SeqCst) {
+            return;
+        }
+        OVERLAY_THREAD_RUNNING.store(true, Ordering::SeqCst);
+        let gen = OVERLAY_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+
+        std::thread::spawn(move || unsafe {
+            let initial_dim: i32 = 280;
+            let hwnd = create_overlay_hwnd(initial_dim);
+            if hwnd.is_null() {
+                OVERLAY_THREAD_RUNNING.store(false, Ordering::SeqCst);
+                return;
+            }
+
+            let screen_dc = GetDC(std::ptr::null_mut());
+            let mem_dc = if !screen_dc.is_null() {
+                CreateCompatibleDC(screen_dc)
+            } else {
+                std::ptr::null_mut()
+            };
+
+            if screen_dc.is_null() || mem_dc.is_null() {
+                if !mem_dc.is_null() {
+                    let _ = DeleteDC(mem_dc);
+                }
+                if !screen_dc.is_null() {
+                    let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+                }
+                let _ = DestroyWindow(hwnd);
+                OVERLAY_THREAD_RUNNING.store(false, Ordering::SeqCst);
+                return;
+            }
+
+            let dpi = GetDpiForWindow(hwnd);
+            let dpi_scale = if dpi > 0 {
+                (dpi as f32 / 96.0).clamp(1.0, 2.5)
+            } else {
+                1.0
+            };
+            let dim: i32 = ((240.0 * dpi_scale).round() as i32).clamp(200, 420);
+
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: dim,
+                    biHeight: -dim,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB_COMP,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [RGBQUAD {
+                    rgbBlue: 0,
+                    rgbGreen: 0,
+                    rgbRed: 0,
+                    rgbReserved: 0,
+                }],
+            };
+
+            let mut bits_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+            let h_bmp = CreateDIBSection(
+                mem_dc,
+                &bmi,
+                DIB_RGB_COLORS,
+                &mut bits_ptr,
+                std::ptr::null_mut(),
+                0,
+            );
+            if h_bmp.is_null() || bits_ptr.is_null() {
+                let _ = DeleteDC(mem_dc);
+                let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+                let _ = DestroyWindow(hwnd);
+                OVERLAY_THREAD_RUNNING.store(false, Ordering::SeqCst);
+                return;
+            }
+
+            let old_bmp = SelectObject(mem_dc, h_bmp as HGDIOBJ);
+            let buf_len = (dim as usize) * (dim as usize) * 4;
+
+            let mut prev_left_down = false;
+            let mut click_starts: Vec<Instant> = Vec::with_capacity(4);
+            let mut is_visible = false;
+
+            while OVERLAY_ACTIVE.load(Ordering::SeqCst)
+                && OVERLAY_GEN.load(Ordering::SeqCst) == gen
+            {
+                pump_messages();
+
+                let (active, paused, cfg_opt) = {
+                    let g = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    (g.active, g.paused, g.config.clone())
+                };
+
+                if !active {
+                    break;
+                }
+
+                if paused {
+                    prev_left_down = false;
+                    click_starts.clear();
+                    if is_visible {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        is_visible = false;
+                    }
+                    std::thread::sleep(Duration::from_millis(24));
+                    continue;
+                }
+
+                let left_down = platform_cursor::is_left_button_down();
+                let just_clicked = left_down && !prev_left_down;
+                prev_left_down = left_down;
+
+                let cfg_ref = cfg_opt.as_ref();
+                let mode = cfg_ref
+                    .and_then(|c| c.click_effect_mode.as_deref())
+                    .unwrap_or_else(|| {
+                        if cfg_ref.and_then(|c| c.show_click_ripple).unwrap_or(true) {
+                            "ripple"
+                        } else {
+                            "none"
+                        }
+                    });
+                let variant = cfg_ref
+                    .and_then(|c| c.click_effect_variant.as_deref())
+                    .unwrap_or("ring");
+                let show_spotlight = cfg_ref.and_then(|c| c.show_spotlight).unwrap_or(false);
+                let speed = cfg_ref
+                    .and_then(|c| c.click_effect_speed)
+                    .unwrap_or(1.0)
+                    .clamp(0.4, 2.5);
+                let duration_sec = 0.46 / speed;
+
+                if just_clicked && mode != "none" {
+                    if click_starts.len() >= 4 {
+                        click_starts.remove(0);
+                    }
+                    click_starts.push(Instant::now());
+                }
+
+                let now = Instant::now();
+                click_starts.retain(|t| now.duration_since(*t).as_secs_f64() < duration_sec);
+
+                if !show_spotlight && click_starts.is_empty() {
+                    if is_visible {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        is_visible = false;
+                    }
+                    std::thread::sleep(Duration::from_millis(14));
+                    continue;
+                }
+
+                let mut cur_pt = POINT { x: 0, y: 0 };
+                if GetCursorPos(&mut cur_pt) == 0 {
+                    std::thread::sleep(Duration::from_millis(14));
+                    continue;
+                }
+
+                let raw_size = cfg_ref
+                    .and_then(|c| c.spotlight_size)
+                    .unwrap_or(28.0)
+                    .clamp(12.0, 64.0) as f32;
+                let base_size = (raw_size * dpi_scale).min((dim as f32) * 0.24);
+                let op = cfg_ref
+                    .and_then(|c| c.spotlight_opacity)
+                    .unwrap_or(0.75)
+                    .clamp(0.05, 1.0) as f32;
+                let rgb = parse_hex_rgb(
+                    cfg_ref
+                        .and_then(|c| c.spotlight_color.as_deref())
+                        .unwrap_or("#FACC15"),
+                );
+
+                let buf = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, buf_len);
+                buf.fill(0);
+
+                let cx = (dim as f32) * 0.5;
+                let cy = (dim as f32) * 0.5;
+
+                if show_spotlight {
+                    draw_radial_glow(buf, dim, cx, cy, base_size * 1.25, rgb, op * 0.45, op * 0.18);
+                    draw_ring_band(
+                        buf,
+                        dim,
+                        cx,
+                        cy,
+                        base_size * 0.42,
+                        (1.8 * dpi_scale).max(1.4),
+                        rgb,
+                        (op * 0.85).min(0.92),
+                    );
+                }
+
+                for started in &click_starts {
+                    let p = (now.duration_since(*started).as_secs_f64() / duration_sec)
+                        .clamp(0.0, 1.0) as f32;
+                    let fade = (1.0 - p) * op;
+
+                    if mode == "default" {
+                        let pulse_r = base_size * (0.45 + p * 0.65);
+                        draw_filled_circle(buf, dim, cx, cy, pulse_r, rgb, fade * 0.45);
+                        continue;
+                    }
+
+                    match variant {
+                        "diffusion" => {
+                            let outer_r = base_size * (0.5 + p * 1.85);
+                            draw_diffusion_band(buf, dim, cx, cy, outer_r, rgb, fade);
+                        }
+                        "spotlight" => {
+                            let swell_r =
+                                base_size * (1.2 + (p * std::f32::consts::PI).sin() * 0.75);
+                            draw_radial_glow(
+                                buf,
+                                dim,
+                                cx,
+                                cy,
+                                swell_r,
+                                rgb,
+                                fade * 0.7,
+                                fade * 0.25,
+                            );
+                        }
+                        "sparkle" => {
+                            let rays = 8usize;
+                            let stroke_w = (2.5 * (1.0 - p * 0.5) * dpi_scale).max(1.5);
+                            for i in 0..rays {
+                                let ang = (i as f32) * (std::f32::consts::TAU / rays as f32) + 0.2;
+                                let inner = base_size * (0.25 + p * 0.7);
+                                let outer = base_size * (0.55 + p * 1.45);
+                                let x0 = cx + ang.cos() * inner;
+                                let y0 = cy + ang.sin() * inner;
+                                let x1 = cx + ang.cos() * outer;
+                                let y1 = cy + ang.sin() * outer;
+                                draw_capsule_line(buf, dim, x0, y0, x1, y1, stroke_w, rgb, fade);
+                                let tip_r = (2.2 * (1.0 - p * 0.6) * dpi_scale).max(1.2);
+                                draw_filled_circle(
+                                    buf,
+                                    dim,
+                                    x1,
+                                    y1,
+                                    tip_r,
+                                    [255, 255, 255],
+                                    fade * 0.9,
+                                );
+                            }
+                        }
+                        "firework" => {
+                            let palette: [[u8; 3]; 5] = [
+                                rgb,
+                                [56, 189, 248],
+                                [251, 146, 60],
+                                [168, 85, 247],
+                                [74, 222, 128],
+                            ];
+                            let particles = 12usize;
+                            for i in 0..particles {
+                                let ang = (i as f32) * (std::f32::consts::TAU / particles as f32);
+                                let speed_f = if i % 2 == 0 { 1.55 } else { 1.05 };
+                                let dist = base_size * (0.2 + p * speed_f);
+                                let px = cx + ang.cos() * dist;
+                                let py = cy + ang.sin() * dist + p * p * base_size * 0.25;
+                                let dot_r = ((if i % 2 == 0 { 3.5 } else { 2.5 })
+                                    * (1.0 - p * 0.55)
+                                    * dpi_scale)
+                                    .max(1.5);
+                                draw_filled_circle(
+                                    buf,
+                                    dim,
+                                    px,
+                                    py,
+                                    dot_r,
+                                    palette[i % palette.len()],
+                                    fade,
+                                );
+                            }
+                        }
+                        "target" => {
+                            let r_outer = base_size * (0.45 + p * 1.35);
+                            let r_inner = base_size * (0.2 + p * 0.65);
+                            draw_ring_band(
+                                buf,
+                                dim,
+                                cx,
+                                cy,
+                                r_outer,
+                                (2.4 * dpi_scale).max(1.4),
+                                rgb,
+                                fade * 0.95,
+                            );
+                            draw_ring_band(
+                                buf,
+                                dim,
+                                cx,
+                                cy,
+                                r_inner,
+                                (1.8 * dpi_scale).max(1.2),
+                                rgb,
+                                fade * 0.7,
+                            );
+                            let tick = base_size * 0.28;
+                            let tick_w = (2.2 * dpi_scale).max(1.3);
+                            for i in 0..4 {
+                                let ang = (i as f32) * std::f32::consts::FRAC_PI_2;
+                                let r0 = r_outer - tick * 0.4;
+                                let r1 = r_outer + tick * 0.6;
+                                draw_capsule_line(
+                                    buf,
+                                    dim,
+                                    cx + ang.cos() * r0,
+                                    cy + ang.sin() * r0,
+                                    cx + ang.cos() * r1,
+                                    cy + ang.sin() * r1,
+                                    tick_w,
+                                    rgb,
+                                    fade * 0.95,
+                                );
+                            }
+                        }
+                        _ => {
+                            let r1 = base_size * (0.38 + p * 1.45);
+                            let w1 = (3.2 * (1.0 - p * 0.45) * dpi_scale).max(1.5);
+                            draw_ring_band(buf, dim, cx, cy, r1, w1, rgb, fade * 0.95);
+                            if p > 0.12 {
+                                let p2 = (p - 0.12) / 0.88;
+                                let r2 = base_size * (0.3 + p2 * 1.1);
+                                let w2 = (1.8 * dpi_scale).max(1.0);
+                                draw_ring_band(buf, dim, cx, cy, r2, w2, rgb, (1.0 - p2) * op * 0.45);
+                            }
+                        }
+                    }
+                }
+
+                let dst_pt = POINT {
+                    x: cur_pt.x - dim / 2,
+                    y: cur_pt.y - dim / 2,
+                };
+                let win_size = SIZE { cx: dim, cy: dim };
+                let src_pt = POINT { x: 0, y: 0 };
+                let blend = BLENDFUNCTION {
+                    BlendOp: 0,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: 1,
+                };
+
+                let _ = UpdateLayeredWindow(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    &dst_pt,
+                    &win_size,
+                    mem_dc,
+                    &src_pt,
+                    0,
+                    &blend,
+                    ULW_ALPHA_FLAG,
+                );
+
+                if !is_visible {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                    );
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    is_visible = true;
+                }
+
+                std::thread::sleep(Duration::from_millis(14));
+            }
+
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            let _ = SelectObject(mem_dc, old_bmp);
+            let _ = DeleteObject(h_bmp as HGDIOBJ);
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+            let _ = DestroyWindow(hwnd);
+            pump_messages();
+            OVERLAY_THREAD_RUNNING.store(false, Ordering::SeqCst);
+        });
+    }
+
+    pub fn stop() {
+        OVERLAY_ACTIVE.store(false, Ordering::SeqCst);
+        OVERLAY_GEN.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(windows)]
+fn ensure_overlay_window(_app: &AppHandle, state: &TrackerState) {
+    // Render lightweight native click halo & spotlight popup via UpdateLayeredWindow (click-through + capture-excluded)
+    windows_click_overlay::start(state.clone());
 }
 
 fn close_overlay_window(app: &AppHandle) {
+    #[cfg(windows)]
+    windows_click_overlay::stop();
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.destroy();
     }
@@ -1173,6 +1924,8 @@ fn lang_pref_file_path() -> Option<std::path::PathBuf> {
 }
 
 static ACTIVE_WEBVIEW_LANG: OnceLock<String> = OnceLock::new();
+static CURRENT_LANG_IS_EN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
 fn read_persisted_lang() -> String {
@@ -1324,6 +2077,7 @@ fn sync_webview2_preferences_locale(lang: &str) {
 #[cfg(windows)]
 fn configure_webview2_locale() {
     let lang = read_persisted_lang();
+    CURRENT_LANG_IS_EN.store(lang == "en", std::sync::atomic::Ordering::SeqCst);
     let _ = ACTIVE_WEBVIEW_LANG.set(lang.clone());
     apply_webview2_env_locale(&lang);
     sync_webview2_preferences_locale(&lang);
@@ -1331,37 +2085,40 @@ fn configure_webview2_locale() {
 
 #[cfg(windows)]
 mod window_title_sanitizer {
-    use super::ACTIVE_WEBVIEW_LANG;
+    use super::CURRENT_LANG_IS_EN;
     use std::cell::RefCell;
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+        BeginPaint, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
         CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC,
-        InvalidateRect, ReleaseDC, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
+        InvalidateRect, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
         BITMAPINFOHEADER, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
-        DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER,
-        FF_DONTCARE, FW_SEMIBOLD, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RGBQUAD,
-        TRANSPARENT,
+        DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE,
+        DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_SEMIBOLD, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS,
+        PAINTSTRUCT, PS_SOLID, RGBQUAD, TRANSPARENT,
     };
     use windows_sys::Win32::Storage::Xps::PrintWindow;
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LoadLibraryW,
+    };
     use windows_sys::Win32::System::Registry::{
         RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
     };
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
-        GetAncestor, GetClassNameW, GetClientRect, GetWindow, GetWindowLongW, GetWindowRect,
-        GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, PeekMessageW,
-        RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW, ShowWindow,
-        TranslateMessage, CS_HREDRAW, CS_VREDRAW, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE,
-        GW_HWNDPREV, GW_OWNER, HTTRANSPARENT, HWND_TOP, LWA_ALPHA, MSG, PM_REMOVE, SWP_NOACTIVATE,
-        SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT,
-        WNDCLASSEXW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT, WS_POPUP,
+        GetAncestor, GetClassNameW, GetClientRect, GetParent, GetWindow, GetWindowLongW,
+        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible,
+        PeekMessageW, RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW,
+        ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE,
+        GWL_STYLE, GW_HWNDPREV, GW_OWNER, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+        LWA_ALPHA, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+        SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT, WNDCLASSEXW, WS_CAPTION,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
     };
 
     static PICKER_COVER_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -1369,10 +2126,14 @@ mod window_title_sanitizer {
     static GUARD_GEN: AtomicU64 = AtomicU64::new(0);
     static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
     static CLASS_REGISTERED: OnceLock<bool> = OnceLock::new();
+    static DWM_SET_ATTR_ADDR: OnceLock<usize> = OnceLock::new();
 
     const PW_CLIENTONLY_F: u32 = 1;
     const PW_RENDERFULLCONTENT_F: u32 = 2;
     const BI_RGB_F: u32 = 0;
+
+    type DwmSetWindowAttributeFn =
+        unsafe extern "system" fn(HWND, u32, *const core::ffi::c_void, u32) -> i32;
 
     pub fn set_main_hwnd(raw: isize) {
         MAIN_HWND.store(raw, Ordering::SeqCst);
@@ -1381,22 +2142,22 @@ mod window_title_sanitizer {
     #[derive(Clone, Copy, PartialEq, Eq)]
     struct CoverPaintConfig {
         bg_rgb: [u8; 3],
+        divider_rgb: [u8; 3],
         fg_rgb: [u8; 3],
         dpi: u32,
         text_is_en: bool,
         pad_x: i32,
-        top_pad: i32,
     }
 
     impl Default for CoverPaintConfig {
         fn default() -> Self {
             Self {
-                bg_rgb: [43, 43, 43],
-                fg_rgb: [243, 243, 243],
+                bg_rgb: [18, 25, 43],
+                divider_rgb: [46, 61, 97],
+                fg_rgb: [243, 246, 252],
                 dpi: 96,
                 text_is_en: false,
                 pad_x: 16,
-                top_pad: 6,
             }
         }
     }
@@ -1409,13 +2170,99 @@ mod window_title_sanitizer {
         (rgb[0] as u32) | ((rgb[1] as u32) << 8) | ((rgb[2] as u32) << 16)
     }
 
-    fn contrast_fg_for_bg(bg: [u8; 3]) -> [u8; 3] {
+    fn is_light_bg(bg: [u8; 3]) -> bool {
         let luma = (bg[0] as u32 * 299 + bg[1] as u32 * 587 + bg[2] as u32 * 114) / 1000;
-        if luma < 128 {
-            [243, 244, 246]
+        luma >= 128
+    }
+
+    fn theme_palette_for_bg(measured_bg: [u8; 3]) -> ([u8; 3], [u8; 3], [u8; 3], bool) {
+        let light = is_light_bg(measured_bg);
+        if light {
+            ([241, 245, 252], [203, 213, 225], [15, 23, 42], true)
         } else {
-            [26, 28, 32]
+            ([18, 25, 43], [46, 61, 97], [243, 246, 252], false)
         }
+    }
+
+    fn get_dwm_set_attribute() -> Option<DwmSetWindowAttributeFn> {
+        let addr = *DWM_SET_ATTR_ADDR.get_or_init(|| unsafe {
+            let dll: Vec<u16> = "dwmapi.dll\0".encode_utf16().collect();
+            let hmod = LoadLibraryW(dll.as_ptr());
+            if hmod.is_null() {
+                return 0;
+            }
+            match GetProcAddress(hmod, b"DwmSetWindowAttribute\0".as_ptr()) {
+                Some(f) => f as usize,
+                None => 0,
+            }
+        });
+        if addr == 0 {
+            None
+        } else {
+            Some(unsafe { std::mem::transmute::<usize, DwmSetWindowAttributeFn>(addr) })
+        }
+    }
+
+    unsafe fn style_picker_dwm_frame(picker_hwnd: HWND, light: bool, header_bg: [u8; 3]) {
+        let Some(dwm_set) = get_dwm_set_attribute() else {
+            return;
+        };
+        const DWMWA_USE_IMMERSIVE_DARK_MODE_ATTR: u32 = 20;
+        const DWMWA_WINDOW_CORNER_PREFERENCE_ATTR: u32 = 33;
+        const DWMWA_BORDER_COLOR_ATTR: u32 = 34;
+        const DWMWA_CAPTION_COLOR_ATTR: u32 = 35;
+        const DWMWCP_ROUND_VAL: u32 = 2;
+
+        let dark_val: BOOL = if light { 0 } else { 1 };
+        let _ = dwm_set(
+            picker_hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE_ATTR,
+            &dark_val as *const BOOL as *const core::ffi::c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        );
+
+        let corner_val: u32 = DWMWCP_ROUND_VAL;
+        let _ = dwm_set(
+            picker_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE_ATTR,
+            &corner_val as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let border_color: u32 = if light {
+            rgb_to_colorref([196, 208, 228])
+        } else {
+            rgb_to_colorref([52, 66, 99])
+        };
+        let _ = dwm_set(
+            picker_hwnd,
+            DWMWA_BORDER_COLOR_ATTR,
+            &border_color as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        let caption_color: u32 = rgb_to_colorref(header_bg);
+        let _ = dwm_set(
+            picker_hwnd,
+            DWMWA_CAPTION_COLOR_ATTR,
+            &caption_color as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+
+    unsafe fn style_cover_dwm_corners(cover_hwnd: HWND) {
+        let Some(dwm_set) = get_dwm_set_attribute() else {
+            return;
+        };
+        const DWMWA_WINDOW_CORNER_PREFERENCE_ATTR: u32 = 33;
+        const DWMWCP_ROUNDSMALL_VAL: u32 = 3;
+        let corner_val: u32 = DWMWCP_ROUNDSMALL_VAL;
+        let _ = dwm_set(
+            cover_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE_ATTR,
+            &corner_val as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
     }
 
     fn is_windows_light_theme() -> bool {
@@ -1460,19 +2307,147 @@ mod window_title_sanitizer {
                     let _ = GetClientRect(hwnd, &mut rc);
                     let cfg = COVER_PAINT_CFG.with(|c| *c.borrow());
 
+                    let scale = if cfg.dpi > 0 {
+                        cfg.dpi as f32 / 96.0
+                    } else {
+                        1.0
+                    };
+                    let div_h = (1.0 * scale).round().clamp(1.0, 3.0) as i32;
+
                     let brush = CreateSolidBrush(rgb_to_colorref(cfg.bg_rgb));
                     if !brush.is_null() {
                         let _ = FillRect(hdc, &rc, brush);
                         let _ = DeleteObject(brush as HGDIOBJ);
                     }
 
-                    let scale = if cfg.dpi > 0 {
-                        cfg.dpi as f32 / 96.0
-                    } else {
-                        1.0
+                    let div_rc = RECT {
+                        left: rc.left,
+                        top: (rc.bottom - div_h).max(rc.top),
+                        right: rc.right,
+                        bottom: rc.bottom,
                     };
-                    let font_px = -(15.0 * scale).round().clamp(12.0, 36.0) as i32;
+                    let div_brush = CreateSolidBrush(rgb_to_colorref(cfg.divider_rgb));
+                    if !div_brush.is_null() {
+                        let _ = FillRect(hdc, &div_rc, div_brush);
+                        let _ = DeleteObject(div_brush as HGDIOBJ);
+                    }
+
+                    let usable_h = (rc.bottom - rc.top - div_h).max(20);
+                    let badge_sz = (22.0 * scale).round().clamp(18.0, 44.0) as i32;
+                    let badge_top = rc.top + (usable_h - badge_sz) / 2;
+                    let badge_rad = (7.0 * scale).round().clamp(5.0, 14.0) as i32;
+                    let gap = (10.0 * scale).round().clamp(6.0, 20.0) as i32;
+
+                    let (badge_left, badge_right, mut text_rc) = if cfg.text_is_en {
+                        let bl = rc.left + cfg.pad_x;
+                        let br = bl + badge_sz;
+                        (
+                            bl,
+                            br,
+                            RECT {
+                                left: (br + gap).min(rc.right - cfg.pad_x - 1),
+                                top: rc.top,
+                                right: (rc.right - cfg.pad_x).max(br + gap + 1),
+                                bottom: rc.bottom - div_h,
+                            },
+                        )
+                    } else {
+                        let br = rc.right - cfg.pad_x;
+                        let bl = br - badge_sz;
+                        (
+                            bl,
+                            br,
+                            RECT {
+                                left: rc.left + cfg.pad_x,
+                                top: rc.top,
+                                right: (bl - gap).max(rc.left + cfg.pad_x + 1),
+                                bottom: rc.bottom - div_h,
+                            },
+                        )
+                    };
+
+                    let badge_brush = CreateSolidBrush(rgb_to_colorref([79, 110, 247]));
+                    let badge_pen = CreatePen(PS_SOLID, 1, rgb_to_colorref([114, 142, 255]));
+                    let old_b = if !badge_brush.is_null() {
+                        SelectObject(hdc, badge_brush as HGDIOBJ)
+                    } else {
+                        std::ptr::null_mut()
+                    };
+                    let old_p = if !badge_pen.is_null() {
+                        SelectObject(hdc, badge_pen as HGDIOBJ)
+                    } else {
+                        std::ptr::null_mut()
+                    };
+                    let _ = RoundRect(
+                        hdc,
+                        badge_left,
+                        badge_top,
+                        badge_right,
+                        badge_top + badge_sz,
+                        badge_rad,
+                        badge_rad,
+                    );
+                    if !old_p.is_null() {
+                        let _ = SelectObject(hdc, old_p);
+                    }
+                    if !old_b.is_null() {
+                        let _ = SelectObject(hdc, old_b);
+                    }
+                    if !badge_pen.is_null() {
+                        let _ = DeleteObject(badge_pen as HGDIOBJ);
+                    }
+                    if !badge_brush.is_null() {
+                        let _ = DeleteObject(badge_brush as HGDIOBJ);
+                    }
+
+                    let _ = SetBkMode(hdc, TRANSPARENT as i32);
                     let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+
+                    let z_px = -(13.0 * scale).round().clamp(11.0, 28.0) as i32;
+                    let z_font: HFONT = CreateFontW(
+                        z_px,
+                        0,
+                        0,
+                        0,
+                        FW_BOLD as i32,
+                        0,
+                        0,
+                        0,
+                        DEFAULT_CHARSET as u32,
+                        OUT_DEFAULT_PRECIS as u32,
+                        CLIP_DEFAULT_PRECIS as u32,
+                        CLEARTYPE_QUALITY as u32,
+                        (DEFAULT_PITCH | FF_DONTCARE) as u32,
+                        face.as_ptr(),
+                    );
+                    let old_z_font = if !z_font.is_null() {
+                        SelectObject(hdc, z_font as HGDIOBJ)
+                    } else {
+                        std::ptr::null_mut()
+                    };
+                    let _ = SetTextColor(hdc, rgb_to_colorref([255, 255, 255]));
+                    let mut badge_rc = RECT {
+                        left: badge_left,
+                        top: badge_top,
+                        right: badge_right,
+                        bottom: badge_top + badge_sz,
+                    };
+                    let z_wide: Vec<u16> = "Z\0".encode_utf16().collect();
+                    let _ = DrawTextW(
+                        hdc,
+                        z_wide.as_ptr(),
+                        -1,
+                        &mut badge_rc,
+                        (DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX) as u32,
+                    );
+                    if !old_z_font.is_null() {
+                        let _ = SelectObject(hdc, old_z_font);
+                    }
+                    if !z_font.is_null() {
+                        let _ = DeleteObject(z_font as HGDIOBJ);
+                    }
+
+                    let font_px = -(14.5 * scale).round().clamp(12.0, 34.0) as i32;
                     let font: HFONT = CreateFontW(
                         font_px,
                         0,
@@ -1495,20 +2470,12 @@ mod window_title_sanitizer {
                         std::ptr::null_mut()
                     };
 
-                    let _ = SetBkMode(hdc, TRANSPARENT as i32);
                     let _ = SetTextColor(hdc, rgb_to_colorref(cfg.fg_rgb));
 
-                    let mut text_rc = RECT {
-                        left: rc.left + cfg.pad_x,
-                        top: rc.top + cfg.top_pad,
-                        right: (rc.right - cfg.pad_x).max(rc.left + cfg.pad_x + 1),
-                        bottom: rc.bottom,
-                    };
-
                     let label = if cfg.text_is_en {
-                        "Choose what to share with Zoomix Studio\0"
+                        "Zoomix Studio — Choose what to share\0"
                     } else {
-                        "اختر ما تريد مشاركته مع Zoomix Studio\0"
+                        "اختر ما تريد مشاركته — Zoomix Studio\0"
                     };
                     let wide: Vec<u16> = label.encode_utf16().collect();
                     let fmt = if cfg.text_is_en {
@@ -1579,6 +2546,7 @@ mod window_title_sanitizer {
             );
             if !hwnd.is_null() {
                 let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                style_cover_dwm_corners(hwnd);
             }
             hwnd
         }
@@ -1666,21 +2634,33 @@ mod window_title_sanitizer {
         if main_hwnd.is_null() {
             return false;
         }
-        if GetAncestor(hwnd, GA_ROOTOWNER) == main_hwnd {
+        if GetAncestor(hwnd, GA_ROOTOWNER) == main_hwnd || GetAncestor(hwnd, GA_ROOT) == main_hwnd {
             return true;
         }
         let mut cur = hwnd;
-        for _ in 0..5 {
+        for _ in 0..10 {
             let owner = GetWindow(cur, GW_OWNER);
-            if owner.is_null() {
+            let next = if owner.is_null() {
+                GetParent(cur)
+            } else {
+                owner
+            };
+            if next.is_null() || next == cur {
                 break;
             }
-            if owner == main_hwnd {
+            if next == main_hwnd
+                || GetAncestor(next, GA_ROOTOWNER) == main_hwnd
+                || GetAncestor(next, GA_ROOT) == main_hwnd
+            {
                 return true;
             }
-            cur = owner;
+            cur = next;
         }
         false
+    }
+
+    fn rects_overlap(a: RECT, b: RECT) -> bool {
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
     }
 
     unsafe extern "system" fn enum_window_proc(hwnd: HWND, _lparam: LPARAM) -> BOOL {
@@ -1701,6 +2681,7 @@ mod window_title_sanitizer {
     struct PickerSearchCtx {
         main_hwnd: HWND,
         found: HWND,
+        best_score: i32,
     }
 
     unsafe extern "system" fn find_picker_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -1722,25 +2703,69 @@ mod window_title_sanitizer {
         }
         let cw = cr.right - cr.left;
         let ch = cr.bottom - cr.top;
-        if cw < 320 || ch < 220 {
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        if cw < (320.0 * scale) as i32
+            || ch < (220.0 * scale) as i32
+            || cw > (1450.0 * scale) as i32
+            || ch > (1080.0 * scale) as i32
+        {
             return 1;
         }
 
         let title = get_window_text_string(hwnd);
         let lower = title.to_ascii_lowercase();
-        if lower.contains("devtools") {
+        if lower.contains("devtools")
+            || lower.contains("google chrome")
+            || lower.contains("microsoft edge")
+            || lower.contains("mozilla firefox")
+            || lower.contains("brave")
+            || lower.contains("opera")
+        {
             return 1;
         }
 
-        let owned = is_owned_by_main(hwnd, ctx.main_hwnd);
-        let is_share_title = lower.contains("tauri.localhost")
-            || ((lower.contains("choose what to share")
-                || title.contains("اختر ما تريد مشاركته"))
-                && (lower.contains("zoomix") || lower.contains("tauri")));
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let is_dialog_chrome = (style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) == 0;
 
-        if is_share_title || owned {
+        let explicit_share_title = lower.contains("tauri.localhost")
+            || lower.contains("choose what to share")
+            || title.contains("اختر ما تريد مشاركته")
+            || lower.contains("share your screen")
+            || title.contains("مشاركة شاشتك")
+            || (lower.contains("zoomix") && (lower.contains("share") || title.contains("مشارك")));
+
+        let owned = is_owned_by_main(hwnd, ctx.main_hwnd);
+
+        let overlaps_main = if !ctx.main_hwnd.is_null()
+            && IsWindowVisible(ctx.main_hwnd) != 0
+            && IsIconic(ctx.main_hwnd) == 0
+        {
+            let mut wr: RECT = std::mem::zeroed();
+            let mut mwr: RECT = std::mem::zeroed();
+            GetWindowRect(hwnd, &mut wr) != 0
+                && GetWindowRect(ctx.main_hwnd, &mut mwr) != 0
+                && rects_overlap(wr, mwr)
+        } else {
+            false
+        };
+
+        let mut score = 0i32;
+        if explicit_share_title {
+            score = if is_dialog_chrome { 100 } else { 70 };
+        } else if owned {
+            score = if is_dialog_chrome { 85 } else { 55 };
+        } else if is_dialog_chrome
+            && overlaps_main
+            && cw <= (1180.0 * scale) as i32
+            && ch <= (940.0 * scale) as i32
+        {
+            score = if title.is_empty() { 45 } else { 30 };
+        }
+
+        if score > ctx.best_score {
+            ctx.best_score = score;
             ctx.found = hwnd;
-            return 0;
         }
         1
     }
@@ -1749,6 +2774,7 @@ mod window_title_sanitizer {
         let mut ctx = PickerSearchCtx {
             main_hwnd: MAIN_HWND.load(Ordering::SeqCst) as HWND,
             found: std::ptr::null_mut(),
+            best_score: 0,
         };
         let _ = EnumWindows(Some(find_picker_proc), &mut ctx as *mut PickerSearchCtx as LPARAM);
         if ctx.found.is_null() {
@@ -1771,7 +2797,7 @@ mod window_title_sanitizer {
         } else {
             [43, 43, 43]
         };
-        let fallback_h = (42.0 * scale).round().clamp(32.0, 68.0) as i32;
+        let fallback_h = (52.0 * scale).round().clamp(40.0, 82.0) as i32;
 
         if client_w <= 64 || client_h <= 64 {
             return MeasuredHeader {
@@ -1920,9 +2946,9 @@ mod window_title_sanitizer {
                 }
 
                 if seen_title && title_end >= (12.0 * scale).round() as i32 {
-                    let bottom_pad = (5.0 * scale).round().clamp(4.0, 10.0) as i32;
-                    let min_h = (30.0 * scale).round() as i32;
-                    let max_h = (70.0 * scale).round() as i32;
+                    let bottom_pad = (6.0 * scale).round().clamp(4.0, 12.0) as i32;
+                    let min_h = (44.0 * scale).round() as i32;
+                    let max_h = (78.0 * scale).round() as i32;
                     measured = MeasuredHeader {
                         bg_rgb: bg,
                         cover_height: (title_end + bottom_pad).clamp(min_h, max_h),
@@ -2104,7 +3130,7 @@ mod window_title_sanitizer {
                                             || ch != last_h
                                             || match &cached_header {
                                                 None => true,
-                                                Some(m) => !m.from_pixels && fallback_probes < 25,
+                                                Some(m) => !m.from_pixels && fallback_probes < 60,
                                             };
 
                                         if needs_measure {
@@ -2113,6 +3139,11 @@ mod window_title_sanitizer {
                                                 fallback_probes = 0;
                                             } else {
                                                 fallback_probes = fallback_probes.saturating_add(1);
+                                            }
+                                            if picker_hwnd != last_picker || m.from_pixels {
+                                                let (hdr_bg, _, _, is_light) =
+                                                    theme_palette_for_bg(m.bg_rgb);
+                                                style_picker_dwm_frame(picker_hwnd, is_light, hdr_bg);
                                             }
                                             cached_header = Some(m);
                                             last_picker = picker_hwnd;
@@ -2125,17 +3156,17 @@ mod window_title_sanitizer {
                                                 cover_hwnd = create_cover_window();
                                             }
                                             if !cover_hwnd.is_null() {
-                                                let text_is_en = ACTIVE_WEBVIEW_LANG
-                                                    .get()
-                                                    .map(|s| s == "en")
-                                                    .unwrap_or(false);
+                                                let text_is_en =
+                                                    CURRENT_LANG_IS_EN.load(Ordering::SeqCst);
+                                                let (hdr_bg, div_rgb, fg_rgb, _) =
+                                                    theme_palette_for_bg(hdr.bg_rgb);
                                                 let new_cfg = CoverPaintConfig {
-                                                    bg_rgb: hdr.bg_rgb,
-                                                    fg_rgb: contrast_fg_for_bg(hdr.bg_rgb),
+                                                    bg_rgb: hdr_bg,
+                                                    divider_rgb: div_rgb,
+                                                    fg_rgb,
                                                     dpi,
                                                     text_is_en,
                                                     pad_x: (16.0 * scale).round() as i32,
-                                                    top_pad: (6.0 * scale).round() as i32,
                                                 };
                                                 let cfg_changed = COVER_PAINT_CFG.with(|c| {
                                                     let mut b = c.borrow_mut();
@@ -2147,28 +3178,64 @@ mod window_title_sanitizer {
                                                     }
                                                 });
 
-                                                let inset =
-                                                    (2.0 * scale).round().clamp(2.0, 4.0) as i32;
-                                                let target_x = top_left.x + inset;
-                                                let target_y = top_left.y + inset;
-                                                let target_w = (cw - inset * 2).max(120);
-                                                let target_h = (hdr.cover_height - inset).max(24);
+                                                let side_inset =
+                                                    (3.0 * scale).round().clamp(2.0, 6.0) as i32;
+                                                let top_inset =
+                                                    (2.0 * scale).round().clamp(1.0, 4.0) as i32;
+                                                let target_x = top_left.x + side_inset;
+                                                let target_y = top_left.y + top_inset;
+                                                let target_w = (cw - side_inset * 2).max(120);
+                                                let target_h = (hdr.cover_height - top_inset).max(36);
                                                 let next_rect =
                                                     (target_x, target_y, target_w, target_h);
+
+                                                let picker_is_topmost =
+                                                    (GetWindowLongW(picker_hwnd, GWL_EXSTYLE)
+                                                        as u32
+                                                        & WS_EX_TOPMOST)
+                                                        != 0;
+                                                let cover_is_topmost =
+                                                    (GetWindowLongW(cover_hwnd, GWL_EXSTYLE) as u32
+                                                        & WS_EX_TOPMOST)
+                                                        != 0;
+                                                if picker_is_topmost != cover_is_topmost {
+                                                    let band_anchor = if picker_is_topmost {
+                                                        HWND_TOPMOST
+                                                    } else {
+                                                        HWND_NOTOPMOST
+                                                    };
+                                                    let _ = SetWindowPos(
+                                                        cover_hwnd,
+                                                        band_anchor,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                                                    );
+                                                }
 
                                                 let prev_above_picker =
                                                     GetWindow(picker_hwnd, GW_HWNDPREV);
                                                 let z_needs_update =
                                                     prev_above_picker != cover_hwnd;
+                                                let rect_changed = last_cover_rect != next_rect;
                                                 if z_needs_update
-                                                    || last_cover_rect != next_rect
+                                                    || rect_changed
                                                     || !cover_visible
                                                 {
                                                     let (insert_after, z_flags) = if !z_needs_update
                                                     {
                                                         (std::ptr::null_mut(), SWP_NOZORDER)
                                                     } else if prev_above_picker.is_null() {
-                                                        (HWND_TOP, 0)
+                                                        (
+                                                            if picker_is_topmost {
+                                                                HWND_TOPMOST
+                                                            } else {
+                                                                HWND_TOP
+                                                            },
+                                                            0,
+                                                        )
                                                     } else {
                                                         (prev_above_picker, 0)
                                                     };
@@ -2191,7 +3258,7 @@ mod window_title_sanitizer {
                                                         ShowWindow(cover_hwnd, SW_SHOWNOACTIVATE);
                                                     cover_visible = true;
                                                 }
-                                                if cfg_changed || became_visible {
+                                                if cfg_changed || became_visible || rect_changed {
                                                     let _ = InvalidateRect(
                                                         cover_hwnd,
                                                         std::ptr::null(),
@@ -2302,6 +3369,7 @@ fn set_app_language(
     } else {
         "ar"
     };
+    CURRENT_LANG_IS_EN.store(norm == "en", std::sync::atomic::Ordering::SeqCst);
     if let Some(path) = lang_pref_file_path() {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

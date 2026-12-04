@@ -268,11 +268,16 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const previewTier: '1080p' | 'source' =
+    isFullscreen || Math.max(source.width, source.height) <= 2560
+      ? 'source'
+      : '1080p';
   const dims = getOutputDimensions(
     frame.aspectRatio,
     source.width,
     source.height,
-    '720p'
+    previewTier,
+    frame
   );
 
   // Measure available preview stage area and keep canvas wrapper locked to exact dims aspect ratio

@@ -13,6 +13,17 @@ function getSharedAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+export function warmUpClickSoundAudio(): void {
+  try {
+    const ctx = getSharedAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  } catch {
+    // Ignore audio context warmup restrictions
+  }
+}
+
 /**
  * Synthesizes a crisp, subtle mouse click sound via Web Audio API.
  * Can play through the default speakers or route into an export MediaStreamAudioDestinationNode.

@@ -60,8 +60,6 @@ export function buildDisplayCaptureConstraints(
 
   if (quality === 'excellent' || forceNativeExact) {
     constraints.resizeMode = 'none';
-    constraints.width = { ideal: bounds.physicalWidth };
-    constraints.height = { ideal: bounds.physicalHeight };
   } else if (quality === 'good') {
     const capW = isPortraitScreen ? 1080 : 1920;
     const capH = isPortraitScreen ? 1920 : 1080;
@@ -145,17 +143,17 @@ export function computeTargetBitrate(params: {
   const pixels = safeW * safeH;
   const ref1080p = 1920 * 1080;
 
-  // Sub-linear area scaling so 720p/1080p/1440p/4K preserve crisp UI text edges
+  // Sub-linear area scaling so 720p/1080p/1440p/4K preserve crisp 1px UI text strokes
   const areaFactor = Math.pow(pixels / ref1080p, 0.85);
-  const fpsFactor = params.fps >= 120 ? 2.15 : params.fps >= 60 ? 1.45 : 1.0;
+  const fpsFactor = params.fps >= 120 ? 2.2 : params.fps >= 60 ? 1.5 : 1.0;
   const qualityFactor =
-    params.quality === 'excellent' ? 1.65 : params.quality === 'good' ? 1.0 : 0.52;
+    params.quality === 'excellent' ? 2.45 : params.quality === 'good' ? 1.35 : 0.65;
   const codecFactor =
-    params.codecKind === 'vp9' ? 0.92 : params.codecKind === 'h264' ? 1.05 : 1.12;
+    params.codecKind === 'vp9' ? 0.92 : params.codecKind === 'h264' ? 1.05 : 1.15;
 
-  const base1080p30Bps = 12_000_000;
+  const base1080p30Bps = 15_000_000;
   const rawBps = base1080p30Bps * areaFactor * fpsFactor * qualityFactor * codecFactor;
-  const clamped = Math.max(2_500_000, Math.min(65_000_000, rawBps));
+  const clamped = Math.max(3_000_000, Math.min(95_000_000, rawBps));
   return Math.round(clamped / 100_000) * 100_000;
 }
 
@@ -170,12 +168,14 @@ function defaultIsTypeSupported(mime: string): boolean {
 }
 
 const VP9_PROFILES_WITH_AUDIO = [
+  'video/webm;codecs=vp09.01.51.08,opus',
   'video/webm;codecs=vp09.00.51.08,opus',
   'video/webm;codecs=vp09.00.41.08,opus',
   'video/webm;codecs=vp9,opus',
 ];
 
 const VP9_PROFILES_VIDEO_ONLY = [
+  'video/webm;codecs=vp09.01.51.08',
   'video/webm;codecs=vp09.00.51.08',
   'video/webm;codecs=vp09.00.41.08',
   'video/webm;codecs=vp9',

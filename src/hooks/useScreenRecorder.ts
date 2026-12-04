@@ -16,6 +16,7 @@ import {
   selectPreferredRecordingMime,
   shouldSnap1to1Draw,
 } from '../utils/encodingProfile';
+import { playClickSoundEffect, warmUpClickSoundAudio } from '../utils/clickSound';
 
 export interface RecorderOptions {
   includeSystemAudio: boolean;
@@ -95,6 +96,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   const cropPollIntervalRef = useRef<number | null>(null);
   const cropVideoRef = useRef<HTMLVideoElement | null>(null);
   const cropStreamRef = useRef<MediaStream | null>(null);
+  const liveCursorConfigRef = useRef<CursorConfig | undefined>(undefined);
+
+  const updateLiveCursorConfig = useCallback((cfg?: CursorConfig) => {
+    liveCursorConfigRef.current = cfg;
+    if (cfg?.clickSound) {
+      warmUpClickSoundAudio();
+    }
+  }, []);
 
   const isSupported =
     typeof navigator !== 'undefined' &&
@@ -165,6 +174,10 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       isCancellingRef.current = false;
       chunksRef.current = [];
       webcamChunksRef.current = [];
+      liveCursorConfigRef.current = options.cursorConfig;
+      if (options.cursorConfig?.clickSound) {
+        warmUpClickSoundAudio();
+      }
 
       const quality: RecordingQuality = options.quality || 'excellent';
       const useWindowPopupComposite = Boolean(
@@ -246,24 +259,36 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           }
 
           // Some browsers/OS reject resizeMode, width/height caps, frameRate, or audio:true;
-          // retry first keeping system audio with simpler video constraints, then bare video:true.
+          // drop only resizeMode first (keeping fps + cursor), then simplify video constraints.
           if (
             errName === 'NotSupportedError' ||
             errName === 'OverconstrainedError' ||
             errName === 'TypeError'
           ) {
             try {
+              const { resizeMode: _dropResize, ...withoutResize } = videoConstraints;
               displayStream = await navigator.mediaDevices.getDisplayMedia({
-                video: { frameRate: { ideal: options.fps } },
+                video: withoutResize,
                 audio: options.includeSystemAudio,
               });
               acquiredDisplayStream = true;
             } catch {
-              displayStream = await navigator.mediaDevices.getDisplayMedia({
-                video: true,
-                audio: false,
-              });
-              acquiredDisplayStream = true;
+              try {
+                displayStream = await navigator.mediaDevices.getDisplayMedia({
+                  video: {
+                    frameRate: { ideal: options.fps },
+                    cursor: options.hideSystemCursor ? 'never' : 'always',
+                  } as MediaTrackConstraints,
+                  audio: options.includeSystemAudio,
+                });
+                acquiredDisplayStream = true;
+              } catch {
+                displayStream = await navigator.mediaDevices.getDisplayMedia({
+                  video: true,
+                  audio: false,
+                });
+                acquiredDisplayStream = true;
+              }
             }
           } else {
             throw firstErr;
@@ -615,6 +640,9 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             const isLeftDown = Boolean(pt.leftDown);
             const justClicked = isLeftDown && !prevLeftDown;
             prevLeftDown = isLeftDown;
+            if (justClicked && liveCursorConfigRef.current?.clickSound) {
+              playClickSoundEffect();
+            }
             const liveElapsedSec = Math.max(
               0,
               (sampleTimeMs - startTimeRef.current - pausedAccumRef.current) / 1000
@@ -758,14 +786,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
 
       if (webcamRecorder) {
         try {
-          webcamRecorder.start(250);
+          webcamRecorder.start(1000);
         } catch {
           // Ignore secondary webcam recorder failure
         }
       }
       pausedAccumRef.current = 0;
       startTimeRef.current = performance.now();
-      recorder.start(250);
+      recorder.start(1000);
       setIsRecording(true);
       setIsPaused(false);
       setElapsedSeconds(0);
@@ -860,6 +888,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
     stopRecording,
     cancelRecording,
     togglePause,
+    updateLiveCursorConfig,
   };
 }
 

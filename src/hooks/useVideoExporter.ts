@@ -238,7 +238,8 @@ export function useVideoExporter() {
         frame.aspectRatio,
         source.width,
         source.height,
-        effectiveResolution
+        effectiveResolution,
+        frame
       );
 
       const exportCanvas = document.createElement('canvas');
@@ -859,7 +860,7 @@ export function useVideoExporter() {
           bgmAudio.play().catch(() => {});
         }
 
-        recorder.start(200);
+        recorder.start(1000);
         nextFrameDueMs = performance.now();
         renderLoop();
       } catch (err) {

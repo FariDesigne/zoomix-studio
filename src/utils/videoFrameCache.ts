@@ -24,8 +24,8 @@ export function captureVideoFrameToCache(
     cachedCanvas = document.createElement('canvas');
   }
 
-  // Cap preview cache at 1280px max edge for fast blitting while scrubbing
-  const maxEdge = 1280;
+  // Preserve native crispness up to QHD while scrubbing
+  const maxEdge = 2560;
   const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
   const targetW = Math.max(2, Math.round(video.videoWidth * scale));
   const targetH = Math.max(2, Math.round(video.videoHeight * scale));

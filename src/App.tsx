@@ -49,8 +49,11 @@ import {
 import {
   deleteProjectFromDB,
   generateProjectThumbnail,
+  getDeletedProjectIds,
+  isProjectDeleted,
   listSavedProjects,
   loadProjectFromDB,
+  markProjectDeleted,
   saveProjectToDB,
 } from './utils/projectStorage';
 import { playClickSoundEffect } from './utils/clickSound';
@@ -266,8 +269,9 @@ export default function App() {
   const hasUserEditedProjectRef = useRef<boolean>(false);
   const lastObservedSourceUrlRef = useRef<string | null>(null);
   const skipNextEditDetectionRef = useRef<boolean>(false);
-  const deletedProjectIdsRef = useRef<Set<string>>(new Set());
+  const deletedProjectIdsRef = useRef<Set<string>>(getDeletedProjectIds());
   const suppressAutoCreateRef = useRef<boolean>(false);
+  const suppressedAutoSaveSourceUrlRef = useRef<string | null>(null);
   const refreshProjectsEpochRef = useRef<number>(0);
 
   const currentTimeRef = useRef<number>(0);
@@ -459,7 +463,11 @@ export default function App() {
     try {
       const items = await listSavedProjects();
       if (epoch !== refreshProjectsEpochRef.current) return;
-      setSavedProjects(items.filter((item) => !deletedProjectIdsRef.current.has(item.id)));
+      setSavedProjects(
+        items.filter(
+          (item) => !deletedProjectIdsRef.current.has(item.id) && !isProjectDeleted(item.id)
+        )
+      );
     } catch {
       // Ignore IndexedDB unavailability in restricted private contexts
     }
@@ -528,9 +536,16 @@ export default function App() {
 
       if (opts.reason === 'manual') {
         suppressAutoCreateRef.current = false;
+        suppressedAutoSaveSourceUrlRef.current = null;
       }
 
-      if (opts.reason === 'auto' && !currentIdRef && suppressAutoCreateRef.current) {
+      if (
+        opts.reason === 'auto' &&
+        !opts.asNewCopy &&
+        (suppressAutoCreateRef.current ||
+          (suppressedAutoSaveSourceUrlRef.current &&
+            suppressedAutoSaveSourceUrlRef.current === snap.source.url))
+      ) {
         return saveQueueRef.current.catch(() => null);
       }
 
@@ -548,7 +563,7 @@ export default function App() {
           ? `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
           : currentIdRef;
 
-      if (deletedProjectIdsRef.current.has(preAssignedId)) {
+      if (deletedProjectIdsRef.current.has(preAssignedId) || isProjectDeleted(preAssignedId)) {
         return saveQueueRef.current.catch(() => null);
       }
 
@@ -604,8 +619,16 @@ export default function App() {
         .catch(() => null)
         .then(async () => {
           if (!snap.source) return null;
-          if (deletedProjectIdsRef.current.has(preAssignedId)) return null;
-          if (opts.reason === 'auto' && !opts.asNewCopy && !currentIdRef && suppressAutoCreateRef.current) {
+          if (deletedProjectIdsRef.current.has(preAssignedId) || isProjectDeleted(preAssignedId)) {
+            return null;
+          }
+          if (
+            opts.reason === 'auto' &&
+            !opts.asNewCopy &&
+            (suppressAutoCreateRef.current ||
+              (suppressedAutoSaveSourceUrlRef.current &&
+                suppressedAutoSaveSourceUrlRef.current === snap.source.url))
+          ) {
             return null;
           }
 
@@ -671,11 +694,16 @@ export default function App() {
       return;
     }
 
+    const isSuppressedSource = Boolean(
+      suppressAutoCreateRef.current ||
+        (suppressedAutoSaveSourceUrlRef.current &&
+          suppressedAutoSaveSourceUrlRef.current === snap.source.url)
+    );
+
     const needsSave =
-      hasDirtyChangesRef.current ||
-      (!activeProjectIdRef.current &&
-        snap.source.origin !== 'sample' &&
-        !suppressAutoCreateRef.current);
+      !isSuppressedSource &&
+      (hasDirtyChangesRef.current ||
+        (!activeProjectIdRef.current && snap.source.origin !== 'sample'));
 
     if (needsSave) {
       await enqueueProjectSave({ reason: 'auto' }).catch(() => null);
@@ -693,10 +721,15 @@ export default function App() {
 
     if (source.url !== lastObservedSourceUrlRef.current) {
       lastObservedSourceUrlRef.current = source.url;
-      suppressAutoCreateRef.current = false;
+      if (suppressedAutoSaveSourceUrlRef.current !== source.url) {
+        suppressAutoCreateRef.current = false;
+        suppressedAutoSaveSourceUrlRef.current = null;
+      }
       if (
         (source.origin === 'recorded' || source.origin === 'uploaded') &&
-        !activeProjectIdRef.current
+        !activeProjectIdRef.current &&
+        !suppressAutoCreateRef.current &&
+        suppressedAutoSaveSourceUrlRef.current !== source.url
       ) {
         hasDirtyChangesRef.current = true;
         void enqueueProjectSave({ reason: 'auto' }).catch(() => {});
@@ -709,7 +742,14 @@ export default function App() {
       return;
     }
 
-    suppressAutoCreateRef.current = false;
+    if (
+      suppressAutoCreateRef.current ||
+      (suppressedAutoSaveSourceUrlRef.current &&
+        suppressedAutoSaveSourceUrlRef.current === source.url)
+    ) {
+      return;
+    }
+
     hasUserEditedProjectRef.current = true;
     hasDirtyChangesRef.current = true;
     editEpochRef.current += 1;
@@ -802,6 +842,7 @@ export default function App() {
       activeProjectIdRef.current = null;
       savedMediaSignatureRef.current = null;
       suppressAutoCreateRef.current = false;
+      suppressedAutoSaveSourceUrlRef.current = null;
       hasUserEditedProjectRef.current = false;
       hasDirtyChangesRef.current = nextSource.origin === 'recorded' || nextSource.origin === 'uploaded';
       skipNextEditDetectionRef.current = false;
@@ -900,6 +941,7 @@ export default function App() {
           bgImageUrl: loaded.bgImageUrl,
         };
         suppressAutoCreateRef.current = false;
+        suppressedAutoSaveSourceUrlRef.current = null;
         hasUserEditedProjectRef.current = false;
         hasDirtyChangesRef.current = false;
         skipNextEditDetectionRef.current = true;
@@ -981,6 +1023,7 @@ export default function App() {
   const handleDeleteSavedProject = useCallback(
     async (id: string) => {
       deletedProjectIdsRef.current.add(id);
+      markProjectDeleted(id);
 
       if (activeProjectId === id || activeProjectIdRef.current === id) {
         if (autoSaveTimerRef.current !== null) {
@@ -993,6 +1036,7 @@ export default function App() {
         hasDirtyChangesRef.current = false;
         hasUserEditedProjectRef.current = false;
         suppressAutoCreateRef.current = true;
+        suppressedAutoSaveSourceUrlRef.current = latestEditorStateRef.current.source?.url || null;
         setActiveProjectId(null);
       }
 
@@ -1048,6 +1092,12 @@ export default function App() {
       pushNotice(tone, translations[lang][msgKey]);
     },
   });
+
+  useEffect(() => {
+    if (recorder.isRecording) {
+      recorder.updateLiveCursorConfig(cursor);
+    }
+  }, [recorder.isRecording, recorder.updateLiveCursorConfig, cursor]);
 
   const handleStartRecording = useCallback(
     (opts: RecorderOptions) => {

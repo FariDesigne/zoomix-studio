@@ -25,6 +25,41 @@ const DB_VERSION = 2;
 const STORE_PROJECTS = 'projects';
 const STORE_MEDIA = 'media';
 const STORE_LICENSE = 'license';
+const DELETED_IDS_STORAGE_KEY = 'zoomix_deleted_project_ids_v1';
+
+export function getDeletedProjectIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(DELETED_IDS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((v): v is string => typeof v === 'string' && v.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+export function markProjectDeleted(id: string): void {
+  if (!id || typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(DELETED_IDS_STORAGE_KEY);
+    const list: string[] = raw ? (JSON.parse(raw) as unknown[]).filter((v): v is string => typeof v === 'string') : [];
+    const next = list.filter((item) => item !== id);
+    next.push(id);
+    if (next.length > 300) {
+      next.splice(0, next.length - 300);
+    }
+    window.localStorage.setItem(DELETED_IDS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function isProjectDeleted(id: string | null | undefined): boolean {
+  if (!id) return false;
+  return getDeletedProjectIds().has(id);
+}
 
 function openStudioDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -151,17 +186,45 @@ export function generateProjectThumbnail(params: {
 export async function listSavedProjects(): Promise<SavedProjectSummary[]> {
   if (typeof indexedDB === 'undefined') return [];
   const db = await openStudioDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECTS, 'readonly');
-    const store = tx.objectStore(STORE_PROJECTS);
-    const req = store.getAll();
-    req.onsuccess = () => {
-      const rows = (req.result as SavedProjectSummary[]) || [];
-      rows.sort((a, b) => b.updatedAt - a.updatedAt);
-      resolve(rows);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const deletedIds = getDeletedProjectIds();
+  try {
+    const rows = await new Promise<SavedProjectSummary[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readonly');
+      const store = tx.objectStore(STORE_PROJECTS);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        resolve((req.result as SavedProjectSummary[]) || []);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    const orphanIds = rows.filter((r) => deletedIds.has(r.id)).map((r) => r.id);
+    if (orphanIds.length > 0) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction([STORE_PROJECTS, STORE_MEDIA], 'readwrite');
+          const ps = tx.objectStore(STORE_PROJECTS);
+          const ms = tx.objectStore(STORE_MEDIA);
+          for (const oid of orphanIds) {
+            ps.delete(oid);
+            ms.delete(oid);
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+    const visible = rows.filter((r) => !deletedIds.has(r.id));
+    visible.sort((a, b) => b.updatedAt - a.updatedAt);
+    return visible;
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // ignore close error
+    }
+  }
 }
 
 export async function saveProjectToDB(params: {
@@ -181,9 +244,13 @@ export async function saveProjectToDB(params: {
   skipVideoBlob?: boolean;
   skipBgBlob?: boolean;
 }): Promise<SavedProjectSummary> {
-  const db = await openStudioDB();
   const now = Date.now();
   const id = params.existingId || `proj-${now}-${Math.random().toString(36).slice(2, 6)}`;
+  if (isProjectDeleted(id)) {
+    throw new Error('PROJECT_DELETED');
+  }
+  const db = await openStudioDB();
+  try {
 
   let createdAt = now;
   if (params.existingId) {
@@ -325,6 +392,13 @@ export async function saveProjectToDB(params: {
   }
 
   return summary;
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // ignore close error
+    }
+  }
 }
 
 export async function loadProjectFromDB(id: string): Promise<{
@@ -334,83 +408,100 @@ export async function loadProjectFromDB(id: string): Promise<{
   bgmUrl: string | null;
   mediaOverlays: MediaOverlayLayer[];
 } | null> {
+  if (isProjectDeleted(id)) return null;
   const db = await openStudioDB();
+  try {
+    const summary = await new Promise<SavedProjectSummary | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readonly');
+      const req = tx.objectStore(STORE_PROJECTS).get(id);
+      req.onsuccess = () => resolve(req.result as SavedProjectSummary | undefined);
+      req.onerror = () => reject(req.error);
+    });
 
-  const summary = await new Promise<SavedProjectSummary | undefined>((resolve, reject) => {
-    const tx = db.transaction(STORE_PROJECTS, 'readonly');
-    const req = tx.objectStore(STORE_PROJECTS).get(id);
-    req.onsuccess = () => resolve(req.result as SavedProjectSummary | undefined);
-    req.onerror = () => reject(req.error);
-  });
+    if (!summary) return null;
 
-  if (!summary) return null;
+    const media = await new Promise<SavedProjectMedia | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_MEDIA, 'readonly');
+      const req = tx.objectStore(STORE_MEDIA).get(id);
+      req.onsuccess = () => resolve(req.result as SavedProjectMedia | undefined);
+      req.onerror = () => reject(req.error);
+    });
 
-  const media = await new Promise<SavedProjectMedia | undefined>((resolve, reject) => {
-    const tx = db.transaction(STORE_MEDIA, 'readonly');
-    const req = tx.objectStore(STORE_MEDIA).get(id);
-    req.onsuccess = () => resolve(req.result as SavedProjectMedia | undefined);
-    req.onerror = () => reject(req.error);
-  });
-
-  let videoUrl = 'sample://metricflow-demo';
-  if (summary.sourceMeta.origin !== 'sample') {
-    if (!media?.videoBlob) {
-      throw new Error('MISSING_VIDEO_BLOB');
+    let videoUrl = 'sample://metricflow-demo';
+    if (summary.sourceMeta.origin !== 'sample') {
+      if (!media?.videoBlob) {
+        throw new Error('MISSING_VIDEO_BLOB');
+      }
+      videoUrl = URL.createObjectURL(media.videoBlob);
     }
-    videoUrl = URL.createObjectURL(media.videoBlob);
-  }
 
-  let bgImageUrl: string | null = null;
-  if (media?.bgImageBlob) {
-    bgImageUrl = URL.createObjectURL(media.bgImageBlob);
-  }
+    let bgImageUrl: string | null = null;
+    if (media?.bgImageBlob) {
+      bgImageUrl = URL.createObjectURL(media.bgImageBlob);
+    }
 
-  let bgmUrl: string | null = null;
-  if (media?.bgmBlob) {
-    bgmUrl = URL.createObjectURL(media.bgmBlob);
-  }
+    let bgmUrl: string | null = null;
+    if (media?.bgmBlob) {
+      bgmUrl = URL.createObjectURL(media.bgmBlob);
+    }
 
-  const restoredMediaOverlays: MediaOverlayLayer[] = (summary.mediaOverlays || []).map((layer) => {
-    const blob = media?.overlayBlobs?.[layer.id];
-    if (blob) {
+    const restoredMediaOverlays: MediaOverlayLayer[] = (summary.mediaOverlays || []).map((layer) => {
+      const blob = media?.overlayBlobs?.[layer.id];
+      if (blob) {
+        return {
+          ...layer,
+          url: URL.createObjectURL(blob),
+        };
+      }
       return {
         ...layer,
-        url: URL.createObjectURL(blob),
+        url: layer.url && layer.url !== 'stored-overlay' ? layer.url : null,
       };
-    }
-    return {
-      ...layer,
-      url: layer.url && layer.url !== 'stored-overlay' ? layer.url : null,
-    };
-  });
+    });
 
-  return {
-    summary,
-    source: {
-      url: videoUrl,
-      name: summary.sourceMeta.name,
-      width: summary.sourceMeta.width,
-      height: summary.sourceMeta.height,
-      duration: summary.sourceMeta.duration,
-      hasAudio: summary.sourceMeta.hasAudio,
-      origin: summary.sourceMeta.origin,
-      cursorTrack: summary.sourceMeta.cursorTrack,
-      capturedQuality: summary.sourceMeta.capturedQuality,
-      capturedFps: summary.sourceMeta.capturedFps,
-    },
-    bgImageUrl,
-    bgmUrl,
-    mediaOverlays: restoredMediaOverlays,
-  };
+    return {
+      summary,
+      source: {
+        url: videoUrl,
+        name: summary.sourceMeta.name,
+        width: summary.sourceMeta.width,
+        height: summary.sourceMeta.height,
+        duration: summary.sourceMeta.duration,
+        hasAudio: summary.sourceMeta.hasAudio,
+        origin: summary.sourceMeta.origin,
+        cursorTrack: summary.sourceMeta.cursorTrack,
+        capturedQuality: summary.sourceMeta.capturedQuality,
+        capturedFps: summary.sourceMeta.capturedFps,
+      },
+      bgImageUrl,
+      bgmUrl,
+      mediaOverlays: restoredMediaOverlays,
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // ignore close error
+    }
+  }
 }
 
 export async function deleteProjectFromDB(id: string): Promise<void> {
+  markProjectDeleted(id);
   const db = await openStudioDB();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_PROJECTS, STORE_MEDIA], 'readwrite');
-    tx.objectStore(STORE_PROJECTS).delete(id);
-    tx.objectStore(STORE_MEDIA).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Failed to delete project'));
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_PROJECTS, STORE_MEDIA], 'readwrite');
+      tx.objectStore(STORE_PROJECTS).delete(id);
+      tx.objectStore(STORE_MEDIA).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Failed to delete project'));
+    });
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // ignore close error
+    }
+  }
 }

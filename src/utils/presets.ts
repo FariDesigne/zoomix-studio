@@ -190,7 +190,8 @@ export function getOutputDimensions(
   aspectRatio: AspectRatioPreset,
   sourceWidth: number,
   sourceHeight: number,
-  resolutionTier: '720p' | '1080p' | 'source' = '1080p'
+  resolutionTier: '720p' | '1080p' | 'source' = '1080p',
+  frame?: Pick<FrameConfig, 'padding' | 'showWindowBar'>
 ): { width: number; height: number } {
   const safeSrcW = Math.max(320, sourceWidth || 1920);
   const safeSrcH = Math.max(240, sourceHeight || 1080);
@@ -199,10 +200,22 @@ export function getOutputDimensions(
     let width = safeSrcW;
     let height = safeSrcH;
     if (resolutionTier === 'source') {
+      let desiredScale = 1;
+      if (frame) {
+        const minBase = Math.min(safeSrcW, safeSrcH);
+        const padRatio = Math.max(0, Math.min(0.4, frame.padding ?? 0));
+        const barRatio = frame.showWindowBar ? 0.032 : 0;
+        const unitAvailW = Math.max(1, safeSrcW - 2 * padRatio * minBase);
+        const unitAvailH = Math.max(1, safeSrcH - (2 * padRatio + barRatio) * minBase);
+        const unitFit = Math.min(unitAvailW / safeSrcW, unitAvailH / safeSrcH);
+        desiredScale = Math.max(1, 1 / Math.max(0.2, unitFit));
+      }
       const maxEdge = Math.max(safeSrcW, safeSrcH);
-      const ratio = maxEdge > 4096 ? 4096 / maxEdge : 1;
-      width = Math.round(safeSrcW * ratio);
-      height = Math.round(safeSrcH * ratio);
+      const maxEdgeLimit = frame ? 3840 : 4096;
+      const maxAllowedByEdge = maxEdgeLimit / maxEdge;
+      const finalScale = Math.min(desiredScale, maxAllowedByEdge);
+      width = Math.ceil(safeSrcW * finalScale);
+      height = Math.ceil(safeSrcH * finalScale);
     } else {
       const maxW = resolutionTier === '720p' ? (safeSrcW >= safeSrcH ? 1280 : 720) : safeSrcW >= safeSrcH ? 1920 : 1080;
       const maxH = resolutionTier === '720p' ? (safeSrcW >= safeSrcH ? 720 : 1280) : safeSrcW >= safeSrcH ? 1080 : 1920;
@@ -225,20 +238,30 @@ export function getOutputDimensions(
   const base = baseDims[aspectRatio];
 
   if (resolutionTier === 'source') {
-    const minSrcEdge = Math.min(safeSrcW, safeSrcH);
     const maxBaseEdge = Math.max(base.w, base.h);
     const minBaseEdge = Math.min(base.w, base.h);
-    const desiredScale = Math.max(
-      1,
-      minSrcEdge / minBaseEdge,
-      Math.max(safeSrcW, safeSrcH) / maxBaseEdge
-    );
+    let desiredScale: number;
+    if (frame) {
+      const padRatio = Math.max(0, Math.min(0.4, frame.padding ?? 0));
+      const barRatio = frame.showWindowBar ? 0.032 : 0;
+      const unitAvailW = Math.max(1, base.w - 2 * padRatio * minBaseEdge);
+      const unitAvailH = Math.max(1, base.h - (2 * padRatio + barRatio) * minBaseEdge);
+      const unitFit = Math.min(unitAvailW / safeSrcW, unitAvailH / safeSrcH);
+      desiredScale = Math.max(1, 1 / Math.max(0.15, unitFit));
+    } else {
+      const minSrcEdge = Math.min(safeSrcW, safeSrcH);
+      desiredScale = Math.max(
+        1,
+        minSrcEdge / minBaseEdge,
+        Math.max(safeSrcW, safeSrcH) / maxBaseEdge
+      );
+    }
     const maxAllowedByEdge = 3840 / maxBaseEdge;
     const maxAllowedByPixels = Math.sqrt((3840 * 2160) / (base.w * base.h));
     const finalScale = Math.min(desiredScale, maxAllowedByEdge, maxAllowedByPixels);
     return {
-      width: Math.max(2, Math.floor((base.w * finalScale) / 2) * 2),
-      height: Math.max(2, Math.floor((base.h * finalScale) / 2) * 2),
+      width: Math.max(2, Math.ceil((base.w * finalScale) / 2) * 2),
+      height: Math.max(2, Math.ceil((base.h * finalScale) / 2) * 2),
     };
   }
 

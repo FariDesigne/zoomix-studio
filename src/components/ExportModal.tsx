@@ -77,7 +77,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     frame.aspectRatio,
     source.width,
     source.height,
-    effectiveResolution
+    effectiveResolution,
+    frame
   );
   const effectiveDur = editedDuration ?? source.duration;
   const isDurationTrimmed = !isPro && effectiveDur > 60;
