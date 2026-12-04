@@ -1147,7 +1147,8 @@ mod windows_click_overlay {
         if clean.len() == 3 {
             let bytes = clean.as_bytes();
             let expand = |b: u8| -> Option<u8> {
-                let s = std::str::from_utf8(&[b, b]).ok()?;
+                let buf = [b, b];
+                let s = std::str::from_utf8(&buf).ok()?;
                 u8::from_str_radix(s, 16).ok()
             };
             if let (Some(r), Some(g), Some(b)) =
