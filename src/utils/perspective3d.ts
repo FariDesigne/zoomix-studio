@@ -242,7 +242,11 @@ export function drawProjected3DShadow(
 
 interface GLPipeline {
   canvas: HTMLCanvasElement;
-  gl: WebGLRenderingContext;
+  gl: WebGL2RenderingContext | WebGLRenderingContext;
+  isWebGL2: boolean;
+  maxTextureSize: number;
+  anisoExt: EXT_texture_filter_anisotropic | null;
+  maxAniso: number;
   program: WebGLProgram;
   texture: WebGLTexture;
   posBuffer: WebGLBuffer;
@@ -266,12 +270,21 @@ function getOrCreateGLPipeline(): GLPipeline | null {
   }
 
   const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', {
+  const ctxAttrs: WebGLContextAttributes = {
     alpha: true,
     premultipliedAlpha: true,
     antialias: true,
     preserveDrawingBuffer: true,
-  });
+  };
+  let isWebGL2 = false;
+  let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
+  const gl2 = canvas.getContext('webgl2', ctxAttrs);
+  if (gl2) {
+    gl = gl2;
+    isWebGL2 = true;
+  } else {
+    gl = canvas.getContext('webgl', ctxAttrs);
+  }
 
   if (!gl) {
     webglUnavailable = true;
@@ -289,7 +302,7 @@ function getOrCreateGLPipeline(): GLPipeline | null {
   `;
 
   const fsSrc = `
-    precision mediump float;
+    precision highp float;
     uniform sampler2D u_tex;
     uniform vec2 u_lightTilt;
     varying vec2 v_uv;
@@ -302,12 +315,12 @@ function getOrCreateGLPipeline(): GLPipeline | null {
   `;
 
   const compile = (type: number, src: string) => {
-    const sh = gl.createShader(type);
+    const sh = gl!.createShader(type);
     if (!sh) return null;
-    gl.shaderSource(sh, src);
-    gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-      gl.deleteShader(sh);
+    gl!.shaderSource(sh, src);
+    gl!.compileShader(sh);
+    if (!gl!.getShaderParameter(sh, gl!.COMPILE_STATUS)) {
+      gl!.deleteShader(sh);
       return null;
     }
     return sh;
@@ -342,11 +355,24 @@ function getOrCreateGLPipeline(): GLPipeline | null {
     return null;
   }
 
+  const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 2048;
+  const anisoExt = isWebGL2 ? gl.getExtension('EXT_texture_filter_anisotropic') : null;
+  const maxAniso = anisoExt
+    ? Math.min(8, Number(gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 1)
+    : 1;
+
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(
+    gl.TEXTURE_2D,
+    gl.TEXTURE_MIN_FILTER,
+    isWebGL2 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR
+  );
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  if (anisoExt && maxAniso > 1) {
+    gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+  }
 
   gl.bindBuffer(gl.ARRAY_BUFFER, uvBuffer);
   gl.bufferData(
@@ -358,6 +384,10 @@ function getOrCreateGLPipeline(): GLPipeline | null {
   sharedGLPipeline = {
     canvas,
     gl,
+    isWebGL2,
+    maxTextureSize,
+    anisoExt,
+    maxAniso,
     program,
     texture,
     posBuffer,
@@ -369,6 +399,12 @@ function getOrCreateGLPipeline(): GLPipeline | null {
   };
 
   return sharedGLPipeline;
+}
+
+export function getMax3DTextureEdge(): number {
+  const pipe = getOrCreateGLPipeline();
+  if (!pipe) return 2048;
+  return Math.min(4096, Math.max(2048, pipe.maxTextureSize));
 }
 
 /**
@@ -384,7 +420,7 @@ export function compositeCardIn3DPerspective(
   const pipe = getOrCreateGLPipeline();
   if (!pipe) return false;
 
-  const { gl, canvas } = pipe;
+  const { gl, canvas, isWebGL2 } = pipe;
   if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
     canvas.width = canvasWidth;
     canvas.height = canvasHeight;
@@ -420,6 +456,9 @@ export function compositeCardIn3DPerspective(
   gl.bindTexture(gl.TEXTURE_2D, pipe.texture);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cardCanvas);
+  if (isWebGL2) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
   gl.uniform1i(pipe.uTex, 0);
 
   gl.uniform2f(

@@ -3,6 +3,10 @@ import { X, Download, CheckCircle2, AlertTriangle, Lock, KeyRound } from 'lucide
 import { Translations } from '../i18n/translations';
 import { ExportConfig } from '../hooks/useVideoExporter';
 import { ExportCodecOption, FrameConfig, VideoSource } from '../types/studio';
+import {
+  getDefaultExportResolutionForSource,
+  resolveExportQuality,
+} from '../utils/encodingProfile';
 import { getOutputDimensions } from '../utils/presets';
 
 interface ExportModalProps {
@@ -45,18 +49,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onClose,
 }) => {
   const defaultCodec = codecOptions.find((c) => c.supported)?.id || 'webm-vp8';
-  const [resolution, setResolution] = useState<'720p' | '1080p' | 'source'>(
-    isPro ? '1080p' : '720p'
+  const [resolution, setResolution] = useState<'720p' | '1080p' | 'source'>(() =>
+    getDefaultExportResolutionForSource(source, isPro)
   );
-  const [fps, setFps] = useState<30 | 60 | 120>(30);
+  const [fps, setFps] = useState<30 | 60 | 120>(() =>
+    isPro && source.capturedFps ? source.capturedFps : 30
+  );
   const [codecId, setCodecId] = useState<string>(defaultCodec);
 
   useEffect(() => {
     if (!isPro) {
       setResolution('720p');
       setFps(30);
+    } else {
+      setResolution(getDefaultExportResolutionForSource(source, true));
+      if (source.capturedFps) {
+        setFps(source.capturedFps);
+      }
     }
-  }, [isPro]);
+  }, [isPro, source]);
 
   const mp4Option = codecOptions.find((c) => c.extension === 'mp4');
   const mp4Unsupported = Boolean(mp4Option && !mp4Option.supported);
@@ -299,6 +310,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     resolution: effectiveResolution,
                     fps: effectiveFps,
                     codecId,
+                    quality: resolveExportQuality(effectiveResolution, source.capturedQuality),
                   })
                 }
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"

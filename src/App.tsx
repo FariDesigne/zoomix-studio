@@ -266,6 +266,9 @@ export default function App() {
   const hasUserEditedProjectRef = useRef<boolean>(false);
   const lastObservedSourceUrlRef = useRef<string | null>(null);
   const skipNextEditDetectionRef = useRef<boolean>(false);
+  const deletedProjectIdsRef = useRef<Set<string>>(new Set());
+  const suppressAutoCreateRef = useRef<boolean>(false);
+  const refreshProjectsEpochRef = useRef<number>(0);
 
   const currentTimeRef = useRef<number>(0);
   currentTimeRef.current = currentTime;
@@ -452,9 +455,11 @@ export default function App() {
   }, []);
 
   const refreshSavedProjects = useCallback(async () => {
+    const epoch = ++refreshProjectsEpochRef.current;
     try {
       const items = await listSavedProjects();
-      setSavedProjects(items);
+      if (epoch !== refreshProjectsEpochRef.current) return;
+      setSavedProjects(items.filter((item) => !deletedProjectIdsRef.current.has(item.id)));
     } catch {
       // Ignore IndexedDB unavailability in restricted private contexts
     }
@@ -521,6 +526,14 @@ export default function App() {
           ? opts.targetIdOverride
           : activeProjectIdRef.current;
 
+      if (opts.reason === 'manual') {
+        suppressAutoCreateRef.current = false;
+      }
+
+      if (opts.reason === 'auto' && !currentIdRef && suppressAutoCreateRef.current) {
+        return saveQueueRef.current.catch(() => null);
+      }
+
       if (
         opts.reason === 'auto' &&
         snap.source.origin === 'sample' &&
@@ -534,6 +547,10 @@ export default function App() {
         opts.asNewCopy || !currentIdRef
           ? `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
           : currentIdRef;
+
+      if (deletedProjectIdsRef.current.has(preAssignedId)) {
+        return saveQueueRef.current.catch(() => null);
+      }
 
       if (!opts.snapshotOverride && !opts.asNewCopy) {
         activeProjectIdRef.current = preAssignedId;
@@ -587,6 +604,10 @@ export default function App() {
         .catch(() => null)
         .then(async () => {
           if (!snap.source) return null;
+          if (deletedProjectIdsRef.current.has(preAssignedId)) return null;
+          if (opts.reason === 'auto' && !opts.asNewCopy && !currentIdRef && suppressAutoCreateRef.current) {
+            return null;
+          }
 
           const saved = await saveProjectToDB({
             existingId: preAssignedId,
@@ -609,7 +630,7 @@ export default function App() {
           const isStillActiveSource =
             latestEditorStateRef.current.source?.url === snap.source.url;
 
-          if (isStillActiveSource) {
+          if (isStillActiveSource && !deletedProjectIdsRef.current.has(saved.id)) {
             activeProjectIdRef.current = saved.id;
             savedMediaSignatureRef.current = {
               id: saved.id,
@@ -652,7 +673,9 @@ export default function App() {
 
     const needsSave =
       hasDirtyChangesRef.current ||
-      (!activeProjectIdRef.current && snap.source.origin !== 'sample');
+      (!activeProjectIdRef.current &&
+        snap.source.origin !== 'sample' &&
+        !suppressAutoCreateRef.current);
 
     if (needsSave) {
       await enqueueProjectSave({ reason: 'auto' }).catch(() => null);
@@ -670,6 +693,7 @@ export default function App() {
 
     if (source.url !== lastObservedSourceUrlRef.current) {
       lastObservedSourceUrlRef.current = source.url;
+      suppressAutoCreateRef.current = false;
       if (
         (source.origin === 'recorded' || source.origin === 'uploaded') &&
         !activeProjectIdRef.current
@@ -685,6 +709,7 @@ export default function App() {
       return;
     }
 
+    suppressAutoCreateRef.current = false;
     hasUserEditedProjectRef.current = true;
     hasDirtyChangesRef.current = true;
     editEpochRef.current += 1;
@@ -776,6 +801,7 @@ export default function App() {
 
       activeProjectIdRef.current = null;
       savedMediaSignatureRef.current = null;
+      suppressAutoCreateRef.current = false;
       hasUserEditedProjectRef.current = false;
       hasDirtyChangesRef.current = nextSource.origin === 'recorded' || nextSource.origin === 'uploaded';
       skipNextEditDetectionRef.current = false;
@@ -873,6 +899,7 @@ export default function App() {
           sourceUrl: loaded.source.url,
           bgImageUrl: loaded.bgImageUrl,
         };
+        suppressAutoCreateRef.current = false;
         hasUserEditedProjectRef.current = false;
         hasDirtyChangesRef.current = false;
         skipNextEditDetectionRef.current = true;
@@ -953,16 +980,36 @@ export default function App() {
 
   const handleDeleteSavedProject = useCallback(
     async (id: string) => {
-      try {
-        await deleteProjectFromDB(id);
-        if (activeProjectId === id || activeProjectIdRef.current === id) {
-          activeProjectIdRef.current = null;
-          savedMediaSignatureRef.current = null;
-          setActiveProjectId(null);
+      deletedProjectIdsRef.current.add(id);
+
+      if (activeProjectId === id || activeProjectIdRef.current === id) {
+        if (autoSaveTimerRef.current !== null) {
+          window.clearTimeout(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
         }
+        editEpochRef.current += 1;
+        activeProjectIdRef.current = null;
+        savedMediaSignatureRef.current = null;
+        hasDirtyChangesRef.current = false;
+        hasUserEditedProjectRef.current = false;
+        suppressAutoCreateRef.current = true;
+        setActiveProjectId(null);
+      }
+
+      setSavedProjects((prev) => prev.filter((proj) => proj.id !== id));
+
+      try {
+        const deleteTask = saveQueueRef.current
+          .catch(() => null)
+          .then(async () => {
+            await deleteProjectFromDB(id);
+            return null;
+          });
+        saveQueueRef.current = deleteTask;
+        await deleteTask;
         await refreshSavedProjects();
       } catch {
-        // Ignore deletion error
+        await refreshSavedProjects();
       }
     },
     [activeProjectId, refreshSavedProjects]

@@ -17,9 +17,11 @@ import {
   getCursorPositionAtTime,
 } from './easing';
 import { drawCursorEffectsOnCanvas, drawCustomCursorOnCanvas } from './cursorRenderer';
+import { getCrisp2DContext, shouldSnap1to1Draw } from './encodingProfile';
 import {
   compositeCardIn3DPerspective,
   drawProjected3DShadow,
+  getMax3DTextureEdge,
   Perspective3DParams,
   unprojectCanvasPointToCardLocal,
 } from './perspective3d';
@@ -217,9 +219,9 @@ function buildBlurredVideoBuffer(
   );
   sharedBlurOutCanvas = ensureSizedCanvas(sharedBlurOutCanvas, downW, downH);
 
-  const baseCtx = sharedBlurBaseCanvas?.getContext('2d');
-  const padCtx = sharedBlurPaddedCanvas?.getContext('2d');
-  const outCtx = sharedBlurOutCanvas?.getContext('2d');
+  const baseCtx = sharedBlurBaseCanvas ? getCrisp2DContext(sharedBlurBaseCanvas) : null;
+  const padCtx = sharedBlurPaddedCanvas ? getCrisp2DContext(sharedBlurPaddedCanvas) : null;
+  const outCtx = sharedBlurOutCanvas ? getCrisp2DContext(sharedBlurOutCanvas) : null;
   if (
     !sharedBlurBaseCanvas ||
     !sharedBlurPaddedCanvas ||
@@ -583,39 +585,33 @@ function drawTrimmedVideo(
 ) {
   const rawW = video instanceof HTMLCanvasElement ? video.width : video.videoWidth;
   const rawH = video instanceof HTMLCanvasElement ? video.height : video.videoHeight;
-  if (rawW > 64 && rawH > 64) {
-    // Strip 1px left/top and 3px right/bottom to eliminate hardware YUV420 / DXGI green border artifacts
-    const sx = 1;
-    const sy = 1;
-    const sw = rawW - 4;
-    const sh = rawH - 4;
-    ctx.drawImage(video, sx, sy, sw, sh, dx - 0.5, dy - 0.5, dw + 1, dh + 1);
+  if (rawW <= 0 || rawH <= 0) return;
+
+  const snap = shouldSnap1to1Draw(dx, dy, dw, dh, rawW, rawH);
+  const prevSmooth = ctx.imageSmoothingEnabled;
+  const prevQuality = ctx.imageSmoothingQuality;
+
+  if (snap.snapped) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(video, 0, 0, rawW, rawH, snap.dx, snap.dy, snap.dw, snap.dh);
   } else {
-    ctx.drawImage(video, dx - 0.5, dy - 0.5, dw + 1, dh + 1);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(video, 0, 0, rawW, rawH, dx, dy, dw, dh);
   }
+
+  ctx.imageSmoothingEnabled = prevSmooth;
+  ctx.imageSmoothingQuality = prevQuality;
 }
 
-function mapNormalizedVideoPointToCanvas(
+export function mapNormalizedVideoPointToCanvas(
   nx: number,
   ny: number,
-  layout: CardLayout,
-  video: HTMLVideoElement | HTMLCanvasElement
+  layout: CardLayout
 ): { x: number; y: number } {
-  const rawW = video instanceof HTMLCanvasElement ? video.width : video.videoWidth;
-  const rawH = video instanceof HTMLCanvasElement ? video.height : video.videoHeight;
-  if (rawW > 64 && rawH > 64) {
-    const sw = rawW - 4;
-    const sh = rawH - 4;
-    const adjX = (nx * rawW - 1) / sw;
-    const adjY = (ny * rawH - 1) / sh;
-    return {
-      x: (layout.drawX - 0.5) + adjX * (layout.drawW + 1),
-      y: (layout.drawY - 0.5) + adjY * (layout.drawH + 1),
-    };
-  }
   return {
-    x: (layout.drawX - 0.5) + nx * (layout.drawW + 1),
-    y: (layout.drawY - 0.5) + ny * (layout.drawH + 1),
+    x: layout.drawX + nx * layout.drawW,
+    y: layout.drawY + ny * layout.drawH,
   };
 }
 
@@ -1265,7 +1261,7 @@ function renderCardContents(opts: {
         if (!blurredBuffer) continue;
 
         const scratch = getScratchOverlayCanvas(layout.videoW, layout.videoH);
-        const oCtx = scratch?.getContext('2d');
+        const oCtx = scratch ? getCrisp2DContext(scratch) : null;
         if (!scratch || !oCtx) continue;
 
         const rect = computeOverlayRectInCard(
@@ -1339,7 +1335,7 @@ function renderCardContents(opts: {
     }
 
     if (cursorAlpha > 0.01) {
-      const mapped = mapNormalizedVideoPointToCanvas(cursorPos.x, cursorPos.y, layout, video);
+      const mapped = mapNormalizedVideoPointToCanvas(cursorPos.x, cursorPos.y, layout);
       const cx = mapped.x;
       const cy = mapped.y;
       const effectiveZoom = layout.drawW / Math.max(1, layout.videoW);
@@ -1378,7 +1374,7 @@ function renderCardContents(opts: {
 
     if (activeSpotlights.length > 0) {
       const scratch = getScratchOverlayCanvas(layout.videoW, layout.videoH);
-      const oCtx = scratch?.getContext('2d');
+      const oCtx = scratch ? getCrisp2DContext(scratch) : null;
       if (scratch && oCtx) {
         const maxDim = Math.max(
           ...activeSpotlights.map((item) => Math.max(0.1, Math.min(0.95, item.seg.intensity)) * item.fade)
@@ -1447,8 +1443,7 @@ function renderCardContents(opts: {
     const mappedFocus = mapNormalizedVideoPointToCanvas(
       selectedSegment.focusX,
       selectedSegment.focusY,
-      layout,
-      video
+      layout
     );
     const gx = mappedFocus.x;
     const gy = mappedFocus.y;
@@ -1670,6 +1665,8 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   const resolvedCursorTime = cursorTime ?? currentTime;
 
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
   // 1. Background Layer
@@ -1719,12 +1716,12 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     Math.abs(camera.rotateZ) > 0.05;
 
   if (is3DActive) {
-    const maxTexEdge = 2048;
+    const maxTexEdge = getMax3DTextureEdge();
     const texRatio = Math.min(1, maxTexEdge / Math.max(1, layout.cardW, layout.cardH));
     const texW = Math.max(2, Math.round(layout.cardW * texRatio));
     const texH = Math.max(2, Math.round(layout.cardH * texRatio));
     const offscreen = getOffscreenCardCanvas(texW, texH);
-    const offCtx = offscreen?.getContext('2d');
+    const offCtx = offscreen ? getCrisp2DContext(offscreen) : null;
     if (offscreen && offCtx) {
       offCtx.clearRect(0, 0, offscreen.width, offscreen.height);
       offCtx.save();
@@ -1857,7 +1854,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     const needsOffscreenTransition = transOpacity < 0.995 || transBlurPx > 0.25;
     if (needsOffscreenTransition) {
       const offscreen = getOffscreenCardCanvas(canvasWidth, canvasHeight);
-      const offCtx = offscreen?.getContext('2d');
+      const offCtx = offscreen ? getCrisp2DContext(offscreen) : null;
       if (offscreen && offCtx) {
         offCtx.clearRect(0, 0, offscreen.width, offscreen.height);
         renderCardContents({

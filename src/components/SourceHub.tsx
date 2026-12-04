@@ -189,8 +189,8 @@ export const SourceHub: React.FC<SourceHubProps> = ({
       includeMicAudio,
       fps,
       quality,
-      hideSystemCursor: cursor.cursorStyle !== 'system',
-      includeWindowPopups,
+      hideSystemCursor: false,
+      includeWindowPopups: false,
       cursorConfig: cursor,
       webcamStream: activeWebcamStream,
     });
@@ -399,23 +399,6 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                   </span>
                 </label>
               </div>
-
-              <label className="flex items-start gap-2.5 cursor-pointer select-none pt-2 border-t border-[#E5E0D6] dark:border-[#27314A]">
-                <input
-                  type="checkbox"
-                  checked={includeWindowPopups}
-                  onChange={(e) => setIncludeWindowPopups(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-[#C6C0B4] bg-[#F7F5F0] dark:border-[#3B4766] dark:bg-[#0D101A] text-[#4F6EF7] focus:ring-[#4F6EF7]"
-                />
-                <div>
-                  <div className="text-[13px] font-medium text-[#2A2E37] dark:text-[#E2E8F0] leading-snug">
-                    {t.includeWindowPopupsLabel}
-                  </div>
-                  <div className="text-[10.5px] text-[#646973] dark:text-[#7E889F] mt-0.5 leading-snug">
-                    {t.includeWindowPopupsHint}
-                  </div>
-                </div>
-              </label>
 
               {/* Quick Webcam / Media Overlay Shortcut */}
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E5E0D6] dark:border-[#27314A]">
@@ -748,7 +731,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
               includeMicAudio,
               fps,
               quality,
-              hideSystemCursor: cursor.cursorStyle !== 'system',
+              hideSystemCursor: false,
               includeWindowPopups,
               cursorConfig: cursor,
               desktopTarget: src,

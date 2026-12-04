@@ -195,61 +195,56 @@ export function getOutputDimensions(
   const safeSrcW = Math.max(320, sourceWidth || 1920);
   const safeSrcH = Math.max(240, sourceHeight || 1080);
 
-  const scaleFactor = resolutionTier === '720p' ? 0.6667 : 1;
-
-  let width = 1920;
-  let height = 1080;
-
-  switch (aspectRatio) {
-    case '16:9':
-      width = 1920;
-      height = 1080;
-      break;
-    case '9:16':
-      width = 1080;
-      height = 1920;
-      break;
-    case '1:1':
-      width = 1080;
-      height = 1080;
-      break;
-    case '4:3':
-      width = 1440;
-      height = 1080;
-      break;
-    case 'auto': {
-      if (resolutionTier === 'source') {
-        width = Math.min(3840, safeSrcW);
-        height = Math.round((width * safeSrcH) / safeSrcW);
-      } else {
-        if (safeSrcW >= safeSrcH) {
-          const maxW = resolutionTier === '720p' ? 1280 : 1920;
-          const maxH = resolutionTier === '720p' ? 720 : 1080;
-          const ratio = Math.min(maxW / safeSrcW, maxH / safeSrcH);
-          width = Math.round(safeSrcW * ratio);
-          height = Math.round(safeSrcH * ratio);
-        } else {
-          const maxW = resolutionTier === '720p' ? 720 : 1080;
-          const maxH = resolutionTier === '720p' ? 1280 : 1920;
-          const ratio = Math.min(maxW / safeSrcW, maxH / safeSrcH);
-          width = Math.round(safeSrcW * ratio);
-          height = Math.round(safeSrcH * ratio);
-        }
-      }
-      // Ensure even dimensions for video encoders
-      width = Math.round(width / 2) * 2;
-      height = Math.round(height / 2) * 2;
-      return { width, height };
+  if (aspectRatio === 'auto') {
+    let width = safeSrcW;
+    let height = safeSrcH;
+    if (resolutionTier === 'source') {
+      const maxEdge = Math.max(safeSrcW, safeSrcH);
+      const ratio = maxEdge > 4096 ? 4096 / maxEdge : 1;
+      width = Math.round(safeSrcW * ratio);
+      height = Math.round(safeSrcH * ratio);
+    } else {
+      const maxW = resolutionTier === '720p' ? (safeSrcW >= safeSrcH ? 1280 : 720) : safeSrcW >= safeSrcH ? 1920 : 1080;
+      const maxH = resolutionTier === '720p' ? (safeSrcW >= safeSrcH ? 720 : 1280) : safeSrcW >= safeSrcH ? 1080 : 1920;
+      const ratio = Math.min(maxW / safeSrcW, maxH / safeSrcH);
+      width = Math.round(safeSrcW * ratio);
+      height = Math.round(safeSrcH * ratio);
     }
+    return {
+      width: Math.max(2, Math.round(width / 2) * 2),
+      height: Math.max(2, Math.round(height / 2) * 2),
+    };
   }
 
-  if (resolutionTier === 'source' && safeSrcW > 1920 && aspectRatio === '16:9') {
-    width = Math.min(3840, Math.round(safeSrcW / 2) * 2);
-    height = Math.round((width * 9) / 16 / 2) * 2;
-    return { width, height };
+  const baseDims: Record<Exclude<AspectRatioPreset, 'auto'>, { w: number; h: number }> = {
+    '16:9': { w: 1920, h: 1080 },
+    '9:16': { w: 1080, h: 1920 },
+    '1:1': { w: 1080, h: 1080 },
+    '4:3': { w: 1440, h: 1080 },
+  };
+  const base = baseDims[aspectRatio];
+
+  if (resolutionTier === 'source') {
+    const minSrcEdge = Math.min(safeSrcW, safeSrcH);
+    const maxBaseEdge = Math.max(base.w, base.h);
+    const minBaseEdge = Math.min(base.w, base.h);
+    const desiredScale = Math.max(
+      1,
+      minSrcEdge / minBaseEdge,
+      Math.max(safeSrcW, safeSrcH) / maxBaseEdge
+    );
+    const maxAllowedByEdge = 3840 / maxBaseEdge;
+    const maxAllowedByPixels = Math.sqrt((3840 * 2160) / (base.w * base.h));
+    const finalScale = Math.min(desiredScale, maxAllowedByEdge, maxAllowedByPixels);
+    return {
+      width: Math.max(2, Math.floor((base.w * finalScale) / 2) * 2),
+      height: Math.max(2, Math.floor((base.h * finalScale) / 2) * 2),
+    };
   }
 
-  width = Math.round((width * scaleFactor) / 2) * 2;
-  height = Math.round((height * scaleFactor) / 2) * 2;
-  return { width, height };
+  const scaleFactor = resolutionTier === '720p' ? 0.6667 : 1;
+  return {
+    width: Math.max(2, Math.round((base.w * scaleFactor) / 2) * 2),
+    height: Math.max(2, Math.round((base.h * scaleFactor) / 2) * 2),
+  };
 }

@@ -1094,6 +1094,7 @@ fn stop_cursor_tracker(app: AppHandle, state: State<'_, TrackerState>) -> bool {
         g.desired_custom = false;
     }
     platform_cursor::force_restore_os_cursor();
+    window_title_sanitizer::finish_guard(false);
     close_overlay_window(&app);
     true
 }
@@ -1253,6 +1254,7 @@ fn sync_webview2_preferences_locale(lang: &str) {
         "ar,ar-SA,en-US"
     };
 
+    let mut changed = false;
     let intl = root
         .entry("intl")
         .or_insert_with(|| serde_json::json!({}));
@@ -1260,7 +1262,6 @@ fn sync_webview2_preferences_locale(lang: &str) {
         *intl = serde_json::json!({});
     }
     if let Some(intl_obj) = intl.as_object_mut() {
-        let mut changed = false;
         if intl_obj.get("app_locale").and_then(|v| v.as_str()) != Some(target_locale) {
             intl_obj.insert("app_locale".to_string(), serde_json::json!(target_locale));
             changed = true;
@@ -1279,10 +1280,43 @@ fn sync_webview2_preferences_locale(lang: &str) {
             );
             changed = true;
         }
-        if changed {
-            if let Ok(serialized) = serde_json::to_string(&doc) {
-                let _ = std::fs::write(&prefs_path, serialized);
+    }
+
+    // Clear any stale cached "ask" or "block" media permission entries for tauri.localhost
+    // so WebView2 defers cleanly to our on_permission_request handler and custom modal.
+    if let Some(exceptions) = root
+        .get_mut("profile")
+        .and_then(|p| p.as_object_mut())
+        .and_then(|p| p.get_mut("content_settings"))
+        .and_then(|cs| cs.as_object_mut())
+        .and_then(|cs| cs.get_mut("exceptions"))
+        .and_then(|ex| ex.as_object_mut())
+    {
+        for key in ["media_stream_camera", "media_stream_mic"] {
+            if let Some(map) = exceptions.get_mut(key).and_then(|m| m.as_object_mut()) {
+                let stale_keys: Vec<String> = map
+                    .iter()
+                    .filter_map(|(origin, entry)| {
+                        let is_tauri = origin.to_ascii_lowercase().contains("tauri.localhost");
+                        let setting = entry.get("setting").and_then(|v| v.as_i64()).unwrap_or(0);
+                        if is_tauri && setting != 1 {
+                            Some(origin.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                for k in stale_keys {
+                    map.remove(&k);
+                    changed = true;
+                }
             }
+        }
+    }
+
+    if changed {
+        if let Ok(serialized) = serde_json::to_string(&doc) {
+            let _ = std::fs::write(&prefs_path, serialized);
         }
     }
 }
@@ -1297,15 +1331,268 @@ fn configure_webview2_locale() {
 
 #[cfg(windows)]
 mod window_title_sanitizer {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::time::Duration;
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use super::ACTIVE_WEBVIEW_LANG;
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{
+        BeginPaint, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+        CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC,
+        InvalidateRect, ReleaseDC, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
+        BITMAPINFOHEADER, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
+        DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER,
+        FF_DONTCARE, FW_SEMIBOLD, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RGBQUAD,
+        TRANSPARENT,
+    };
+    use windows_sys::Win32::Storage::Xps::PrintWindow;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
+    };
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, SetWindowTextW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows,
+        GetAncestor, GetClassNameW, GetClientRect, GetWindow, GetWindowLongW, GetWindowRect,
+        GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, PeekMessageW,
+        RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW, ShowWindow,
+        TranslateMessage, CS_HREDRAW, CS_VREDRAW, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE,
+        GW_HWNDPREV, GW_OWNER, HTTRANSPARENT, HWND_TOP, LWA_ALPHA, MSG, PM_REMOVE, SWP_NOACTIVATE,
+        SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT,
+        WNDCLASSEXW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
 
-    static GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static PICKER_COVER_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static CAPTURE_BAR_GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
     static GUARD_GEN: AtomicU64 = AtomicU64::new(0);
+    static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+    static CLASS_REGISTERED: OnceLock<bool> = OnceLock::new();
+
+    const PW_CLIENTONLY_F: u32 = 1;
+    const PW_RENDERFULLCONTENT_F: u32 = 2;
+    const BI_RGB_F: u32 = 0;
+
+    pub fn set_main_hwnd(raw: isize) {
+        MAIN_HWND.store(raw, Ordering::SeqCst);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct CoverPaintConfig {
+        bg_rgb: [u8; 3],
+        fg_rgb: [u8; 3],
+        dpi: u32,
+        text_is_en: bool,
+        pad_x: i32,
+        top_pad: i32,
+    }
+
+    impl Default for CoverPaintConfig {
+        fn default() -> Self {
+            Self {
+                bg_rgb: [43, 43, 43],
+                fg_rgb: [243, 243, 243],
+                dpi: 96,
+                text_is_en: false,
+                pad_x: 16,
+                top_pad: 6,
+            }
+        }
+    }
+
+    thread_local! {
+        static COVER_PAINT_CFG: RefCell<CoverPaintConfig> = RefCell::new(CoverPaintConfig::default());
+    }
+
+    fn rgb_to_colorref(rgb: [u8; 3]) -> u32 {
+        (rgb[0] as u32) | ((rgb[1] as u32) << 8) | ((rgb[2] as u32) << 16)
+    }
+
+    fn contrast_fg_for_bg(bg: [u8; 3]) -> [u8; 3] {
+        let luma = (bg[0] as u32 * 299 + bg[1] as u32 * 587 + bg[2] as u32 * 114) / 1000;
+        if luma < 128 {
+            [243, 244, 246]
+        } else {
+            [26, 28, 32]
+        }
+    }
+
+    fn is_windows_light_theme() -> bool {
+        let subkey: Vec<u16> =
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+                .encode_utf16()
+                .collect();
+        let value_name: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+        let mut val: u32 = 0;
+        let mut size: u32 = std::mem::size_of::<u32>() as u32;
+        unsafe {
+            let status = RegGetValueW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                value_name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                &mut val as *mut u32 as *mut _,
+                &mut size,
+            );
+            if status == 0 {
+                return val != 0;
+            }
+        }
+        false
+    }
+
+    unsafe extern "system" fn cover_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+            WM_ERASEBKGND => 1,
+            WM_PAINT => {
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                if !hdc.is_null() {
+                    let mut rc: RECT = std::mem::zeroed();
+                    let _ = GetClientRect(hwnd, &mut rc);
+                    let cfg = COVER_PAINT_CFG.with(|c| *c.borrow());
+
+                    let brush = CreateSolidBrush(rgb_to_colorref(cfg.bg_rgb));
+                    if !brush.is_null() {
+                        let _ = FillRect(hdc, &rc, brush);
+                        let _ = DeleteObject(brush as HGDIOBJ);
+                    }
+
+                    let scale = if cfg.dpi > 0 {
+                        cfg.dpi as f32 / 96.0
+                    } else {
+                        1.0
+                    };
+                    let font_px = -(15.0 * scale).round().clamp(12.0, 36.0) as i32;
+                    let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+                    let font: HFONT = CreateFontW(
+                        font_px,
+                        0,
+                        0,
+                        0,
+                        FW_SEMIBOLD as i32,
+                        0,
+                        0,
+                        0,
+                        DEFAULT_CHARSET as u32,
+                        OUT_DEFAULT_PRECIS as u32,
+                        CLIP_DEFAULT_PRECIS as u32,
+                        CLEARTYPE_QUALITY as u32,
+                        (DEFAULT_PITCH | FF_DONTCARE) as u32,
+                        face.as_ptr(),
+                    );
+                    let old_font = if !font.is_null() {
+                        SelectObject(hdc, font as HGDIOBJ)
+                    } else {
+                        std::ptr::null_mut()
+                    };
+
+                    let _ = SetBkMode(hdc, TRANSPARENT as i32);
+                    let _ = SetTextColor(hdc, rgb_to_colorref(cfg.fg_rgb));
+
+                    let mut text_rc = RECT {
+                        left: rc.left + cfg.pad_x,
+                        top: rc.top + cfg.top_pad,
+                        right: (rc.right - cfg.pad_x).max(rc.left + cfg.pad_x + 1),
+                        bottom: rc.bottom,
+                    };
+
+                    let label = if cfg.text_is_en {
+                        "Choose what to share with Zoomix Studio\0"
+                    } else {
+                        "اختر ما تريد مشاركته مع Zoomix Studio\0"
+                    };
+                    let wide: Vec<u16> = label.encode_utf16().collect();
+                    let fmt = if cfg.text_is_en {
+                        (DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX) as u32
+                    } else {
+                        (DT_RIGHT | DT_RTLREADING | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX)
+                            as u32
+                    };
+                    let _ = DrawTextW(hdc, wide.as_ptr(), -1, &mut text_rc, fmt);
+
+                    if !old_font.is_null() {
+                        let _ = SelectObject(hdc, old_font);
+                    }
+                    if !font.is_null() {
+                        let _ = DeleteObject(font as HGDIOBJ);
+                    }
+                }
+                let _ = EndPaint(hwnd, &ps);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    fn ensure_cover_class_registered() -> bool {
+        *CLASS_REGISTERED.get_or_init(|| unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let class_name: Vec<u16> = "ZoomixPickerHeaderCoverWnd\0".encode_utf16().collect();
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(cover_wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinst,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+                hIconSm: std::ptr::null_mut(),
+            };
+            RegisterClassExW(&wc) != 0
+        })
+    }
+
+    fn create_cover_window() -> HWND {
+        if !ensure_cover_class_registered() {
+            return std::ptr::null_mut();
+        }
+        unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let class_name: Vec<u16> = "ZoomixPickerHeaderCoverWnd\0".encode_utf16().collect();
+            let title: Vec<u16> = "Zoomix Studio\0".encode_utf16().collect();
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                40,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                hinst,
+                std::ptr::null(),
+            );
+            if !hwnd.is_null() {
+                let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            }
+            hwnd
+        }
+    }
+
+    fn pump_cover_messages() {
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                let _ = TranslateMessage(&msg);
+                let _ = DispatchMessageW(&msg);
+            }
+        }
+    }
 
     fn replace_tauri_localhost_title(title: &str) -> Option<String> {
         let lower = title.to_ascii_lowercase();
@@ -1353,25 +1640,409 @@ mod window_title_sanitizer {
         }
     }
 
-    unsafe extern "system" fn enum_window_proc(hwnd: HWND, _lparam: LPARAM) -> BOOL {
-        if IsWindowVisible(hwnd) == 0 {
-            return 1;
-        }
+    unsafe fn get_window_text_string(hwnd: HWND) -> String {
         let len = GetWindowTextLengthW(hwnd);
         if len <= 0 || len > 512 {
-            return 1;
+            return String::new();
         }
         let mut buf: Vec<u16> = vec![0; (len as usize) + 1];
         let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
         if copied <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..copied as usize])
+    }
+
+    unsafe fn get_window_class_string(hwnd: HWND) -> String {
+        let mut buf: [u16; 128] = [0; 128];
+        let copied = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if copied <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..copied as usize])
+    }
+
+    unsafe fn is_owned_by_main(hwnd: HWND, main_hwnd: HWND) -> bool {
+        if main_hwnd.is_null() {
+            return false;
+        }
+        if GetAncestor(hwnd, GA_ROOTOWNER) == main_hwnd {
+            return true;
+        }
+        let mut cur = hwnd;
+        for _ in 0..5 {
+            let owner = GetWindow(cur, GW_OWNER);
+            if owner.is_null() {
+                break;
+            }
+            if owner == main_hwnd {
+                return true;
+            }
+            cur = owner;
+        }
+        false
+    }
+
+    unsafe extern "system" fn enum_window_proc(hwnd: HWND, _lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) == 0 {
             return 1;
         }
-        let title = String::from_utf16_lossy(&buf[..copied as usize]);
+        let title = get_window_text_string(hwnd);
+        if title.is_empty() {
+            return 1;
+        }
         if let Some(updated) = replace_tauri_localhost_title(&title) {
             let wide: Vec<u16> = updated.encode_utf16().chain(std::iter::once(0)).collect();
             let _ = SetWindowTextW(hwnd, wide.as_ptr());
         }
         1
+    }
+
+    struct PickerSearchCtx {
+        main_hwnd: HWND,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn find_picker_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam as *mut PickerSearchCtx);
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        if !ctx.main_hwnd.is_null() && hwnd == ctx.main_hwnd {
+            return 1;
+        }
+        let class_name = get_window_class_string(hwnd);
+        if !class_name.starts_with("Chrome_WidgetWin_") {
+            return 1;
+        }
+
+        let mut cr: RECT = std::mem::zeroed();
+        if GetClientRect(hwnd, &mut cr) == 0 {
+            return 1;
+        }
+        let cw = cr.right - cr.left;
+        let ch = cr.bottom - cr.top;
+        if cw < 320 || ch < 220 {
+            return 1;
+        }
+
+        let title = get_window_text_string(hwnd);
+        let lower = title.to_ascii_lowercase();
+        if lower.contains("devtools") {
+            return 1;
+        }
+
+        let owned = is_owned_by_main(hwnd, ctx.main_hwnd);
+        let is_share_title = lower.contains("tauri.localhost")
+            || ((lower.contains("choose what to share")
+                || title.contains("اختر ما تريد مشاركته"))
+                && (lower.contains("zoomix") || lower.contains("tauri")));
+
+        if is_share_title || owned {
+            ctx.found = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    unsafe fn find_picker_hwnd() -> Option<HWND> {
+        let mut ctx = PickerSearchCtx {
+            main_hwnd: MAIN_HWND.load(Ordering::SeqCst) as HWND,
+            found: std::ptr::null_mut(),
+        };
+        let _ = EnumWindows(Some(find_picker_proc), &mut ctx as *mut PickerSearchCtx as LPARAM);
+        if ctx.found.is_null() {
+            None
+        } else {
+            Some(ctx.found)
+        }
+    }
+
+    struct MeasuredHeader {
+        bg_rgb: [u8; 3],
+        cover_height: i32,
+        from_pixels: bool,
+    }
+
+    unsafe fn measure_picker_header(picker_hwnd: HWND, client_w: i32, client_h: i32, dpi: u32) -> MeasuredHeader {
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        let fallback_bg = if is_windows_light_theme() {
+            [255, 255, 255]
+        } else {
+            [43, 43, 43]
+        };
+        let fallback_h = (42.0 * scale).round().clamp(32.0, 68.0) as i32;
+
+        if client_w <= 64 || client_h <= 64 {
+            return MeasuredHeader {
+                bg_rgb: fallback_bg,
+                cover_height: fallback_h,
+                from_pixels: false,
+            };
+        }
+
+        let sample_w = client_w;
+        let sample_h = client_h.min((125.0 * scale).round().max(90.0) as i32);
+
+        let screen_dc = GetDC(std::ptr::null_mut());
+        if screen_dc.is_null() {
+            return MeasuredHeader {
+                bg_rgb: fallback_bg,
+                cover_height: fallback_h,
+                from_pixels: false,
+            };
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.is_null() {
+            let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+            return MeasuredHeader {
+                bg_rgb: fallback_bg,
+                cover_height: fallback_h,
+                from_pixels: false,
+            };
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: sample_w,
+                biHeight: -sample_h, // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB_F,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            }],
+        };
+
+        let mut bits_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let h_bmp = CreateDIBSection(
+            mem_dc,
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits_ptr,
+            std::ptr::null_mut(),
+            0,
+        );
+        if h_bmp.is_null() || bits_ptr.is_null() {
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+            return MeasuredHeader {
+                bg_rgb: fallback_bg,
+                cover_height: fallback_h,
+                from_pixels: false,
+            };
+        }
+
+        let old_bmp = SelectObject(mem_dc, h_bmp as HGDIOBJ);
+        let printed = PrintWindow(picker_hwnd, mem_dc, PW_CLIENTONLY_F | PW_RENDERFULLCONTENT_F);
+
+        let mut measured = MeasuredHeader {
+            bg_rgb: fallback_bg,
+            cover_height: fallback_h,
+            from_pixels: false,
+        };
+
+        if printed != 0 {
+            let buf = std::slice::from_raw_parts(
+                bits_ptr as *const u8,
+                (sample_w as usize) * (sample_h as usize) * 4,
+            );
+
+            let pixel_at = |x: i32, y: i32| -> [u8; 3] {
+                let idx = ((y as usize) * (sample_w as usize) + (x as usize)) * 4;
+                // DIB 32bpp is B, G, R, A
+                [buf[idx + 2], buf[idx + 1], buf[idx]]
+            };
+
+            let sample_y = (5.0 * scale).round().clamp(3.0, (sample_h - 4) as f32) as i32;
+            let p1 = pixel_at((sample_w / 4).max(8), sample_y);
+            let p2 = pixel_at(sample_w / 2, sample_y);
+            let p3 = pixel_at((sample_w * 3 / 4).min(sample_w - 8), sample_y);
+
+            let close = |a: [u8; 3], b: [u8; 3]| -> bool {
+                a[0].abs_diff(b[0]) <= 6 && a[1].abs_diff(b[1]) <= 6 && a[2].abs_diff(b[2]) <= 6
+            };
+            let bg = if close(p1, p2) || close(p2, p3) {
+                p2
+            } else {
+                p1
+            };
+
+            let is_non_black_uniform =
+                buf.chunks_exact(4).step_by(17).any(|px| px[0] != 0 || px[1] != 0 || px[2] != 0);
+
+            if is_non_black_uniform {
+                let x_margin = (14.0 * scale).round().clamp(8.0, 48.0) as i32;
+                let x_end = (sample_w - x_margin).max(x_margin + 1);
+                let y_start = (4.0 * scale).round().max(3.0) as i32;
+                let gap_limit = (8.0 * scale).round().clamp(6.0, 16.0) as i32;
+
+                let mut seen_title = false;
+                let mut title_end: i32 = 0;
+                let mut blank_run: i32 = 0;
+
+                for y in y_start..(sample_h - 2) {
+                    let mut diff_count = 0i32;
+                    for x in x_margin..x_end {
+                        let px = pixel_at(x, y);
+                        let md = px[0]
+                            .abs_diff(bg[0])
+                            .max(px[1].abs_diff(bg[1]))
+                            .max(px[2].abs_diff(bg[2]));
+                        if md >= 18 {
+                            diff_count += 1;
+                            if diff_count >= 3 {
+                                break;
+                            }
+                        }
+                    }
+
+                    if diff_count >= 3 {
+                        seen_title = true;
+                        title_end = y;
+                        blank_run = 0;
+                    } else if seen_title {
+                        blank_run += 1;
+                        if blank_run >= gap_limit {
+                            break;
+                        }
+                    }
+                }
+
+                if seen_title && title_end >= (12.0 * scale).round() as i32 {
+                    let bottom_pad = (5.0 * scale).round().clamp(4.0, 10.0) as i32;
+                    let min_h = (30.0 * scale).round() as i32;
+                    let max_h = (70.0 * scale).round() as i32;
+                    measured = MeasuredHeader {
+                        bg_rgb: bg,
+                        cover_height: (title_end + bottom_pad).clamp(min_h, max_h),
+                        from_pixels: true,
+                    };
+                } else {
+                    measured = MeasuredHeader {
+                        bg_rgb: bg,
+                        cover_height: fallback_h,
+                        from_pixels: false,
+                    };
+                }
+            }
+        }
+
+        let _ = SelectObject(mem_dc, old_bmp);
+        let _ = DeleteObject(h_bmp as HGDIOBJ);
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(std::ptr::null_mut(), screen_dc);
+        measured
+    }
+
+    fn is_sharing_indicator_text(title: &str, lower: &str) -> bool {
+        if lower.contains("tauri.localhost") {
+            return true;
+        }
+        if lower.contains("is sharing")
+            || lower.contains("sharing your screen")
+            || lower.contains("sharing a window")
+            || lower.contains("sharing a tab")
+            || lower.contains("screen sharing indicator")
+        {
+            return true;
+        }
+        if title.contains("شاشتك")
+            || title.contains("يشارك")
+            || (title.contains("مشاركة")
+                && (title.contains("شاشة")
+                    || title.contains("نافذة")
+                    || title.contains("تبويب")
+                    || title.contains("صوتك")))
+        {
+            return true;
+        }
+        false
+    }
+
+    unsafe extern "system" fn hide_sharing_bar_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        let main_hwnd = lparam as HWND;
+        if !main_hwnd.is_null() && hwnd == main_hwnd {
+            return 1;
+        }
+
+        let class_name = get_window_class_string(hwnd);
+        if !class_name.starts_with("Chrome_WidgetWin_") {
+            return 1;
+        }
+
+        let mut wr: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut wr) == 0 {
+            return 1;
+        }
+        let w = wr.right - wr.left;
+        let h = wr.bottom - wr.top;
+        if w <= 0 || h <= 0 || w <= h {
+            return 1;
+        }
+
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+
+        let min_w = (160.0 * scale).round() as i32;
+        let max_w = (1280.0 * scale).round() as i32;
+        let min_h = (22.0 * scale).round() as i32;
+        let max_h = (135.0 * scale).round() as i32;
+        if w < min_w || w > max_w || h < min_h || h > max_h {
+            return 1;
+        }
+
+        let title = get_window_text_string(hwnd);
+        let lower = title.to_ascii_lowercase();
+        if lower.contains("devtools") {
+            return 1;
+        }
+
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let is_topmost = (ex_style & WS_EX_TOPMOST) != 0;
+        let is_captionless_popup = (style & WS_POPUP) != 0 || (style & WS_CAPTION) != WS_CAPTION;
+
+        let phrase_match = !title.is_empty() && is_sharing_indicator_text(&title, &lower);
+        let compact_topmost_bar = is_topmost
+            && is_captionless_popup
+            && w >= (220.0 * scale).round() as i32
+            && h >= (26.0 * scale).round() as i32
+            && h <= (105.0 * scale).round() as i32
+            && (title.is_empty()
+                || lower.contains("zoomix")
+                || is_owned_by_main(hwnd, main_hwnd)
+                || (style & WS_POPUP) != 0);
+
+        if phrase_match || compact_topmost_bar {
+            if let Some(updated) = replace_tauri_localhost_title(&title) {
+                let wide: Vec<u16> = updated.encode_utf16().chain(std::iter::once(0)).collect();
+                let _ = SetWindowTextW(hwnd, wide.as_ptr());
+            }
+            // Hide Chromium/WebView2 floating sharing banner without closing/cancelling capture
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        1
+    }
+
+    pub fn hide_sharing_indicator_bars_now() {
+        let main_raw = MAIN_HWND.load(Ordering::SeqCst);
+        unsafe {
+            let _ = EnumWindows(Some(hide_sharing_bar_proc), main_raw as LPARAM);
+        }
     }
 
     pub fn sanitize_now() {
@@ -1380,45 +2051,216 @@ mod window_title_sanitizer {
         }
     }
 
-    pub fn begin_guard() {
+    fn spawn_guard_thread(max_lifetime: Duration) {
         let gen = GUARD_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
-        GUARD_ACTIVE.store(true, Ordering::SeqCst);
-        sanitize_now();
 
         std::thread::spawn(move || {
-            for _ in 0..750 {
-                if !GUARD_ACTIVE.load(Ordering::SeqCst)
-                    || GUARD_GEN.load(Ordering::SeqCst) != gen
-                {
-                    break;
-                }
+            let started_at = Instant::now();
+            let mut cover_hwnd: HWND = std::ptr::null_mut();
+            let mut cover_visible = false;
+            let mut last_picker: HWND = std::ptr::null_mut();
+            let mut last_w: i32 = 0;
+            let mut last_h: i32 = 0;
+            let mut last_cover_rect: (i32, i32, i32, i32) = (0, 0, 0, 0);
+            let mut cached_header: Option<MeasuredHeader> = None;
+            let mut fallback_probes: u32 = 0;
+
+            while (PICKER_COVER_ACTIVE.load(Ordering::SeqCst)
+                || CAPTURE_BAR_GUARD_ACTIVE.load(Ordering::SeqCst))
+                && GUARD_GEN.load(Ordering::SeqCst) == gen
+                && started_at.elapsed() < max_lifetime
+            {
                 sanitize_now();
-                std::thread::sleep(Duration::from_millis(45));
+
+                if CAPTURE_BAR_GUARD_ACTIVE.load(Ordering::SeqCst) {
+                    hide_sharing_indicator_bars_now();
+                }
+
+                if PICKER_COVER_ACTIVE.load(Ordering::SeqCst) {
+                    pump_cover_messages();
+
+                    unsafe {
+                        if let Some(picker_hwnd) = find_picker_hwnd() {
+                            if IsWindow(picker_hwnd) != 0
+                                && IsWindowVisible(picker_hwnd) != 0
+                                && IsIconic(picker_hwnd) == 0
+                            {
+                                let mut cr: RECT = std::mem::zeroed();
+                                if GetClientRect(picker_hwnd, &mut cr) != 0 {
+                                    let cw = cr.right - cr.left;
+                                    let ch = cr.bottom - cr.top;
+                                    let mut top_left = POINT {
+                                        x: cr.left,
+                                        y: cr.top,
+                                    };
+                                    if cw >= 320
+                                        && ch >= 220
+                                        && ClientToScreen(picker_hwnd, &mut top_left) != 0
+                                    {
+                                        let dpi = GetDpiForWindow(picker_hwnd);
+                                        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+                                        let needs_measure = picker_hwnd != last_picker
+                                            || cw != last_w
+                                            || ch != last_h
+                                            || match &cached_header {
+                                                None => true,
+                                                Some(m) => !m.from_pixels && fallback_probes < 25,
+                                            };
+
+                                        if needs_measure {
+                                            let m = measure_picker_header(picker_hwnd, cw, ch, dpi);
+                                            if m.from_pixels {
+                                                fallback_probes = 0;
+                                            } else {
+                                                fallback_probes = fallback_probes.saturating_add(1);
+                                            }
+                                            cached_header = Some(m);
+                                            last_picker = picker_hwnd;
+                                            last_w = cw;
+                                            last_h = ch;
+                                        }
+
+                                        if let Some(ref hdr) = cached_header {
+                                            if cover_hwnd.is_null() {
+                                                cover_hwnd = create_cover_window();
+                                            }
+                                            if !cover_hwnd.is_null() {
+                                                let text_is_en = ACTIVE_WEBVIEW_LANG
+                                                    .get()
+                                                    .map(|s| s == "en")
+                                                    .unwrap_or(false);
+                                                let new_cfg = CoverPaintConfig {
+                                                    bg_rgb: hdr.bg_rgb,
+                                                    fg_rgb: contrast_fg_for_bg(hdr.bg_rgb),
+                                                    dpi,
+                                                    text_is_en,
+                                                    pad_x: (16.0 * scale).round() as i32,
+                                                    top_pad: (6.0 * scale).round() as i32,
+                                                };
+                                                let cfg_changed = COVER_PAINT_CFG.with(|c| {
+                                                    let mut b = c.borrow_mut();
+                                                    if *b != new_cfg {
+                                                        *b = new_cfg;
+                                                        true
+                                                    } else {
+                                                        false
+                                                    }
+                                                });
+
+                                                let inset =
+                                                    (2.0 * scale).round().clamp(2.0, 4.0) as i32;
+                                                let target_x = top_left.x + inset;
+                                                let target_y = top_left.y + inset;
+                                                let target_w = (cw - inset * 2).max(120);
+                                                let target_h = (hdr.cover_height - inset).max(24);
+                                                let next_rect =
+                                                    (target_x, target_y, target_w, target_h);
+
+                                                let prev_above_picker =
+                                                    GetWindow(picker_hwnd, GW_HWNDPREV);
+                                                let z_needs_update =
+                                                    prev_above_picker != cover_hwnd;
+                                                if z_needs_update
+                                                    || last_cover_rect != next_rect
+                                                    || !cover_visible
+                                                {
+                                                    let (insert_after, z_flags) = if !z_needs_update
+                                                    {
+                                                        (std::ptr::null_mut(), SWP_NOZORDER)
+                                                    } else if prev_above_picker.is_null() {
+                                                        (HWND_TOP, 0)
+                                                    } else {
+                                                        (prev_above_picker, 0)
+                                                    };
+
+                                                    let _ = SetWindowPos(
+                                                        cover_hwnd,
+                                                        insert_after,
+                                                        target_x,
+                                                        target_y,
+                                                        target_w,
+                                                        target_h,
+                                                        SWP_NOACTIVATE | z_flags,
+                                                    );
+                                                    last_cover_rect = next_rect;
+                                                }
+
+                                                let became_visible = !cover_visible;
+                                                if became_visible {
+                                                    let _ =
+                                                        ShowWindow(cover_hwnd, SW_SHOWNOACTIVATE);
+                                                    cover_visible = true;
+                                                }
+                                                if cfg_changed || became_visible {
+                                                    let _ = InvalidateRect(
+                                                        cover_hwnd,
+                                                        std::ptr::null(),
+                                                        1,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if cover_visible && !cover_hwnd.is_null() {
+                                let _ = ShowWindow(cover_hwnd, SW_HIDE);
+                                cover_visible = false;
+                                last_cover_rect = (0, 0, 0, 0);
+                            }
+                        } else if cover_visible && !cover_hwnd.is_null() {
+                            let _ = ShowWindow(cover_hwnd, SW_HIDE);
+                            cover_visible = false;
+                            last_picker = std::ptr::null_mut();
+                            last_cover_rect = (0, 0, 0, 0);
+                            cached_header = None;
+                            fallback_probes = 0;
+                        }
+                    }
+
+                    pump_cover_messages();
+                    std::thread::sleep(Duration::from_millis(12));
+                } else {
+                    if !cover_hwnd.is_null() {
+                        unsafe {
+                            let _ = ShowWindow(cover_hwnd, SW_HIDE);
+                            let _ = DestroyWindow(cover_hwnd);
+                        }
+                        cover_hwnd = std::ptr::null_mut();
+                        cover_visible = false;
+                        pump_cover_messages();
+                    }
+                    std::thread::sleep(Duration::from_millis(16));
+                }
             }
+
+            unsafe {
+                if !cover_hwnd.is_null() {
+                    let _ = ShowWindow(cover_hwnd, SW_HIDE);
+                    let _ = DestroyWindow(cover_hwnd);
+                }
+            }
+            pump_cover_messages();
         });
     }
 
-    pub fn finish_guard(active_capture: bool) {
-        let gen = GUARD_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
-        if !active_capture {
-            GUARD_ACTIVE.store(false, Ordering::SeqCst);
-            sanitize_now();
-            return;
-        }
-        GUARD_ACTIVE.store(true, Ordering::SeqCst);
+    pub fn begin_guard() {
+        PICKER_COVER_ACTIVE.store(true, Ordering::SeqCst);
+        CAPTURE_BAR_GUARD_ACTIVE.store(false, Ordering::SeqCst);
         sanitize_now();
-        std::thread::spawn(move || {
-            for _ in 0..30 {
-                if GUARD_GEN.load(Ordering::SeqCst) != gen {
-                    return;
-                }
-                sanitize_now();
-                std::thread::sleep(Duration::from_millis(120));
-            }
-            if GUARD_GEN.load(Ordering::SeqCst) == gen {
-                GUARD_ACTIVE.store(false, Ordering::SeqCst);
-            }
-        });
+        spawn_guard_thread(Duration::from_secs(300));
+    }
+
+    pub fn finish_guard(active_capture: bool) {
+        PICKER_COVER_ACTIVE.store(false, Ordering::SeqCst);
+        CAPTURE_BAR_GUARD_ACTIVE.store(active_capture, Ordering::SeqCst);
+        if active_capture {
+            sanitize_now();
+            hide_sharing_indicator_bars_now();
+            spawn_guard_thread(Duration::from_secs(8 * 3600));
+        } else {
+            GUARD_GEN.fetch_add(1, Ordering::SeqCst);
+            sanitize_now();
+        }
     }
 }
 
@@ -1772,13 +2614,30 @@ pub fn run() {
                 main_builder = main_builder.additional_browser_args(&args);
             }
 
-            main_builder.build()?;
+            main_builder = main_builder.on_permission_request(|_webview, kind| {
+                use tauri::webview::{PermissionKind, PermissionResponse};
+                match kind {
+                    PermissionKind::Camera
+                    | PermissionKind::Microphone
+                    | PermissionKind::DisplayCapture => PermissionResponse::Allow,
+                    _ => PermissionResponse::Default,
+                }
+            });
+
+            #[allow(unused_variables)]
+            let main_win = main_builder.build()?;
+            #[cfg(windows)]
+            if let Ok(hwnd) = main_win.hwnd() {
+                window_title_sanitizer::set_main_hwnd(hwnd.0 as isize);
+            }
             Ok(())
         })
         .on_permission_request(|_webview, kind| {
             use tauri::webview::{PermissionKind, PermissionResponse};
             match kind {
-                PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
+                PermissionKind::Camera
+                | PermissionKind::Microphone
+                | PermissionKind::DisplayCapture => PermissionResponse::Allow,
                 _ => PermissionResponse::Default,
             }
         })
@@ -1806,6 +2665,7 @@ pub fn run() {
                         g.desired_custom = false;
                     }
                     platform_cursor::force_restore_os_cursor();
+                    window_title_sanitizer::finish_guard(false);
                     close_overlay_window(app);
                     if matches!(event, WindowEvent::Destroyed) {
                         app.exit(0);
@@ -1826,6 +2686,7 @@ pub fn run() {
                 g.desired_custom = false;
             }
             platform_cursor::force_restore_os_cursor();
+            window_title_sanitizer::finish_guard(false);
             close_overlay_window(app_handle);
         }
     });

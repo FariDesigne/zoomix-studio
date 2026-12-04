@@ -4,10 +4,10 @@ import {
   BackgroundConfig,
   CalloutLayer,
   CursorConfig,
-  ExportCodecOption,
   FrameConfig,
   MediaOverlayLayer,
   OverlayEffectSegment,
+  RecordingQuality,
   VideoClipSegment,
   VideoSource,
   WhooshSoundType,
@@ -16,6 +16,15 @@ import {
 import { isMediaOverlayActiveAtTime } from './useMediaOverlays';
 import { renderStudioFrame } from '../utils/canvasRenderer';
 import { playClickSoundEffect } from '../utils/clickSound';
+import {
+  computeTargetBitrate,
+  getCodecFamilyFromMimeOrId,
+  getCrisp2DContext,
+  getSupportedExportCodecs,
+  getTargetAudioBitrate,
+  resolveExportMimeType,
+  resolveExportQuality,
+} from '../utils/encodingProfile';
 import {
   DEFAULT_AUDIO_CONFIG,
   getAudioFadeMultiplier,
@@ -34,10 +43,13 @@ import {
   preloadCustomWhoosh,
 } from '../utils/whooshSound';
 
+export { getSupportedExportCodecs };
+
 export interface ExportConfig {
   resolution: '720p' | '1080p' | 'source';
   fps: 30 | 60 | 120;
   codecId: string;
+  quality?: RecordingQuality;
 }
 
 function drawTrialWatermark(
@@ -77,34 +89,33 @@ function drawTrialWatermark(
   ctx.restore();
 }
 
-export function getSupportedExportCodecs(): ExportCodecOption[] {
-  const isSupported = (mime: string) =>
-    typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime);
-
-  return [
-    {
-      id: 'webm-vp9',
-      label: 'WebM · VP9 (High Quality)',
-      mimeType: 'video/webm;codecs=vp9,opus',
-      extension: 'webm',
-      supported: isSupported('video/webm;codecs=vp9,opus') || isSupported('video/webm;codecs=vp9'),
-    },
-    {
-      id: 'webm-vp8',
-      label: 'WebM · VP8 (Universal)',
-      mimeType: 'video/webm;codecs=vp8,opus',
-      extension: 'webm',
-      supported: isSupported('video/webm;codecs=vp8,opus') || isSupported('video/webm;codecs=vp8') || isSupported('video/webm'),
-    },
-    {
-      id: 'mp4-h264',
-      label: 'MP4 · H.264',
-      mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      extension: 'mp4',
-      supported:
-        isSupported('video/mp4;codecs=avc1.42E01E,mp4a.40.2') || isSupported('video/mp4'),
-    },
-  ];
+function seekVideoSafe(
+  video: HTMLVideoElement,
+  targetTime: number,
+  timeoutMs = 550
+): Promise<void> {
+  return new Promise((resolve) => {
+    const clampedTarget = Math.max(0, targetTime);
+    if (!video.seeking && Math.abs(video.currentTime - clampedTarget) <= 0.008) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      video.removeEventListener('seeked', finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, timeoutMs);
+    video.addEventListener('seeked', finish, { once: true });
+    try {
+      video.currentTime = clampedTarget;
+    } catch {
+      finish();
+    }
+  });
 }
 
 export function useVideoExporter() {
@@ -117,9 +128,27 @@ export function useVideoExporter() {
 
   const cancelFlagRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const schedulerTimerRef = useRef<number | null>(null);
+  const msgChannelRef = useRef<MessageChannel | null>(null);
 
   const codecOptions = useMemo(() => getSupportedExportCodecs(), []);
+
+  const clearScheduler = useCallback(() => {
+    if (schedulerTimerRef.current !== null) {
+      window.clearTimeout(schedulerTimerRef.current);
+      schedulerTimerRef.current = null;
+    }
+    if (msgChannelRef.current) {
+      try {
+        msgChannelRef.current.port1.onmessage = null;
+        msgChannelRef.current.port1.close();
+        msgChannelRef.current.port2.close();
+      } catch {
+        // ignore channel close error
+      }
+      msgChannelRef.current = null;
+    }
+  }, []);
 
   const resetExportResult = useCallback(() => {
     if (exportedUrl) {
@@ -133,15 +162,12 @@ export function useVideoExporter() {
 
   const cancelExport = useCallback(() => {
     cancelFlagRef.current = true;
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
+    clearScheduler();
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     }
     setIsExporting(false);
-  }, []);
+  }, [clearScheduler]);
 
   const triggerDownload = useCallback((url: string, filename: string) => {
     const a = document.createElement('a');
@@ -218,7 +244,7 @@ export function useVideoExporter() {
       const exportCanvas = document.createElement('canvas');
       exportCanvas.width = outW;
       exportCanvas.height = outH;
-      const exportCtx = exportCanvas.getContext('2d');
+      const exportCtx = getCrisp2DContext(exportCanvas, { alpha: false });
 
       if (!exportCtx) {
         setExportError('Canvas 2D context unavailable');
@@ -237,7 +263,29 @@ export function useVideoExporter() {
         dest: MediaStreamAudioDestinationNode | null;
       } = { ctx: null, dest: null };
 
-      const stream = exportCanvas.captureStream(effectiveFps);
+      let stream = exportCanvas.captureStream(0);
+      let canvasVideoTrack = stream.getVideoTracks()[0] as
+        | (MediaStreamTrack & { requestFrame?: () => void })
+        | undefined;
+      const supportsRequestFrame = Boolean(
+        canvasVideoTrack && typeof canvasVideoTrack.requestFrame === 'function'
+      );
+      if (!supportsRequestFrame) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = exportCanvas.captureStream(effectiveFps);
+        canvasVideoTrack = stream.getVideoTracks()[0] as
+          | (MediaStreamTrack & { requestFrame?: () => void })
+          | undefined;
+      }
+      if (canvasVideoTrack) {
+        try {
+          if ('contentHint' in canvasVideoTrack) {
+            canvasVideoTrack.contentHint = 'detail';
+          }
+        } catch {
+          // Ignore unsupported contentHint assignment
+        }
+      }
 
       const ensureExportAudio = () => {
         if (!audioHolder.ctx) {
@@ -396,33 +444,36 @@ export function useVideoExporter() {
           }
         }
 
-        // Resolve usable mimeType
-        const mimeCandidates = [
-          chosenCodec.mimeType,
-          chosenCodec.extension === 'mp4' ? 'video/mp4' : 'video/webm;codecs=vp9',
-          'video/webm;codecs=vp8',
-          'video/webm',
-        ];
-        const activeMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-
-        const baseExportBitrate =
-          effectiveResolution === 'source'
-            ? 22_000_000
-            : effectiveResolution === '1080p'
-            ? 12_000_000
-            : 6_000_000;
-        const exportBitrate = Math.round(
-          baseExportBitrate * (effectiveFps === 120 ? 1.5 : effectiveFps === 60 ? 1.15 : 1)
+        // Resolve highest supported MIME matching actual audio track presence + quality/FPS bitrate
+        const hasExportAudio = stream.getAudioTracks().length > 0;
+        const activeMime = resolveExportMimeType(chosenCodec.id, hasExportAudio);
+        const effectiveQuality = resolveExportQuality(
+          effectiveResolution,
+          source.capturedQuality,
+          config.quality
         );
+        const exportBitrate = computeTargetBitrate({
+          width: outW,
+          height: outH,
+          fps: effectiveFps,
+          quality: effectiveQuality,
+          codecKind: getCodecFamilyFromMimeOrId(activeMime || chosenCodec.id),
+        });
+        const exportAudioBitrate = getTargetAudioBitrate(effectiveQuality);
 
         const chunks: Blob[] = [];
         let recorder: MediaRecorder;
+        const recorderOptions: MediaRecorderOptions = {
+          ...(activeMime ? { mimeType: activeMime } : {}),
+          videoBitsPerSecond: exportBitrate,
+          ...(hasExportAudio ? { audioBitsPerSecond: exportAudioBitrate } : {}),
+        };
         try {
-          recorder = activeMime
-            ? new MediaRecorder(stream, { mimeType: activeMime, videoBitsPerSecond: exportBitrate })
-            : new MediaRecorder(stream, { videoBitsPerSecond: exportBitrate });
+          recorder = new MediaRecorder(stream, recorderOptions);
         } catch {
-          recorder = new MediaRecorder(stream);
+          recorder = activeMime
+            ? new MediaRecorder(stream, { mimeType: activeMime })
+            : new MediaRecorder(stream);
         }
 
         recorderRef.current = recorder;
@@ -432,10 +483,7 @@ export function useVideoExporter() {
         };
 
         const cleanupResources = () => {
-          if (rafRef.current !== null) {
-            cancelAnimationFrame(rafRef.current);
-            rafRef.current = null;
-          }
+          clearScheduler();
           if (exportVideo) {
             exportVideo.pause();
             exportVideo.src = '';
@@ -531,16 +579,43 @@ export function useVideoExporter() {
           }
         }
 
+        // Pre-seek initial frame before starting MediaRecorder so frame 0 is accurate
         if (exportVideo) {
-          exportVideo.currentTime = spans[0]?.clip.sourceStart ?? 0;
-          await exportVideo.play();
-        }
-        if (bgmAudio) {
-          bgmAudio.currentTime = 0;
-          bgmAudio.play().catch(() => {});
+          await seekVideoSafe(exportVideo, spans[0]?.clip.sourceStart ?? 0);
         }
 
-        recorder.start(200);
+        const frameIntervalMs = 1000 / effectiveFps;
+        let nextFrameDueMs = performance.now();
+        let isClipTransitioning = false;
+        let runStepRef: () => void = () => {};
+
+        if (typeof MessageChannel !== 'undefined') {
+          const channel = new MessageChannel();
+          msgChannelRef.current = channel;
+          channel.port1.onmessage = () => {
+            if (!cancelFlagRef.current) {
+              runStepRef();
+            }
+          };
+        }
+
+        const scheduleNextFrame = () => {
+          if (cancelFlagRef.current) return;
+          const now = performance.now();
+          const remainingMs = nextFrameDueMs - now;
+          if (remainingMs <= 1.5) {
+            if (msgChannelRef.current) {
+              msgChannelRef.current.port2.postMessage(null);
+            } else {
+              schedulerTimerRef.current = window.setTimeout(runStepRef, 0);
+            }
+          } else {
+            schedulerTimerRef.current = window.setTimeout(
+              runStepRef,
+              Math.max(1, Math.floor(remainingMs - 1))
+            );
+          }
+        };
 
         const syncExportOverlayVideos = (editedTime: number) => {
           for (const { layer, el } of exportOverlayVideos) {
@@ -569,15 +644,62 @@ export function useVideoExporter() {
           }
         };
 
+        const handleClipBoundarySeek = async (nextIndex: number) => {
+          if (!exportVideo || isClipTransitioning || cancelFlagRef.current) return;
+          isClipTransitioning = true;
+          try {
+            exportVideo.pause();
+            if (bgmAudio && !bgmAudio.paused) bgmAudio.pause();
+            for (const item of exportOverlayVideos) {
+              if (!item.el.paused) item.el.pause();
+            }
+            if (recorder.state === 'recording' && typeof recorder.pause === 'function') {
+              recorder.pause();
+            }
+            if (audioHolder.ctx && audioHolder.ctx.state === 'running') {
+              await audioHolder.ctx.suspend().catch(() => {});
+            }
+
+            clipIdx = nextIndex;
+            await seekVideoSafe(exportVideo, spans[clipIdx].clip.sourceStart, 600);
+            if (cancelFlagRef.current) return;
+
+            if (audioHolder.ctx && audioHolder.ctx.state === 'suspended') {
+              await audioHolder.ctx.resume().catch(() => {});
+            }
+            if (recorder.state === 'paused' && typeof recorder.resume === 'function') {
+              recorder.resume();
+            }
+            await exportVideo.play().catch(() => {});
+            if (bgmAudio) {
+              bgmAudio.play().catch(() => {});
+            }
+          } finally {
+            isClipTransitioning = false;
+            nextFrameDueMs = performance.now();
+            if (!cancelFlagRef.current) {
+              scheduleNextFrame();
+            }
+          }
+        };
+
         const renderLoop = () => {
-          if (cancelFlagRef.current) return;
+          if (cancelFlagRef.current || isClipTransitioning) return;
+
+          const now = performance.now();
+          if (nextFrameDueMs - now > 1.2) {
+            scheduleNextFrame();
+            return;
+          }
+          nextFrameDueMs = Math.max(now - frameIntervalMs * 2, nextFrameDueMs + frameIntervalMs);
 
           let editedT = 0;
           let sourceT = 0;
           let finished = false;
+          let renderedFrame = false;
 
           if (source.origin === 'sample' && sampleCanvas) {
-            editedT = Math.min(duration, (performance.now() - exportStartWall) / 1000);
+            editedT = Math.min(duration, (now - exportStartWall) / 1000);
             sourceT = editedTimeToSourceTime(editedT, effectiveClips, source.duration).sourceTime;
             syncExportOverlayVideos(editedT);
             renderSampleFrameToCanvas(sampleCanvas, sourceT);
@@ -604,24 +726,23 @@ export function useVideoExporter() {
               showFocusGuide: false,
               showCustomCursorArrow: true,
             });
+            renderedFrame = true;
             finished = editedT >= duration;
           } else if (exportVideo) {
             const activeSpan = spans[clipIdx] || spans[spans.length - 1];
             const rawVideoT = exportVideo.currentTime;
 
-            if (rawVideoT >= activeSpan.clip.sourceEnd - 0.025) {
+            if (rawVideoT >= activeSpan.clip.sourceEnd - 0.02) {
               if (clipIdx < spans.length - 1 && activeSpan.editedEnd < duration - 0.02) {
-                clipIdx += 1;
-                exportVideo.currentTime = spans[clipIdx].clip.sourceStart;
-                rafRef.current = requestAnimationFrame(renderLoop);
+                void handleClipBoundarySeek(clipIdx + 1);
                 return;
               } else {
                 finished = true;
               }
             }
 
-            if (exportVideo.seeking) {
-              rafRef.current = requestAnimationFrame(renderLoop);
+            if (exportVideo.seeking || exportVideo.readyState < 2) {
+              scheduleNextFrame();
               return;
             }
 
@@ -656,8 +777,9 @@ export function useVideoExporter() {
               showFocusGuide: false,
               showCustomCursorArrow: false,
             });
+            renderedFrame = true;
 
-            if (exportVideo.ended || editedT >= duration - 0.025) {
+            if (exportVideo.ended || editedT >= duration - 0.02) {
               finished = true;
             }
           }
@@ -670,8 +792,12 @@ export function useVideoExporter() {
             bgmGainNode.gain.value = bgmTargetVol * fadeEnv;
           }
 
-          if (!isPro) {
+          if (!isPro && renderedFrame) {
             drawTrialWatermark(exportCtx, outW, outH);
+          }
+
+          if (renderedFrame && supportsRequestFrame) {
+            canvasVideoTrack?.requestFrame?.();
           }
 
           if (cursor.clickSound && audioHolder.ctx && audioHolder.dest) {
@@ -713,17 +839,31 @@ export function useVideoExporter() {
           setRemainingSeconds(Math.max(0, Math.ceil(duration - editedT)));
 
           if (finished) {
+            clearScheduler();
             if (recorder.state !== 'inactive') {
               recorder.stop();
             }
             return;
           }
 
-          rafRef.current = requestAnimationFrame(renderLoop);
+          scheduleNextFrame();
         };
 
-        rafRef.current = requestAnimationFrame(renderLoop);
+        runStepRef = renderLoop;
+
+        if (exportVideo) {
+          await exportVideo.play();
+        }
+        if (bgmAudio) {
+          bgmAudio.currentTime = 0;
+          bgmAudio.play().catch(() => {});
+        }
+
+        recorder.start(200);
+        nextFrameDueMs = performance.now();
+        renderLoop();
       } catch (err) {
+        clearScheduler();
         if (exportVideo) {
           exportVideo.pause();
           exportVideo.src = '';
@@ -744,7 +884,7 @@ export function useVideoExporter() {
         setIsExporting(false);
       }
     },
-    [codecOptions, resetExportResult, triggerDownload]
+    [clearScheduler, codecOptions, resetExportResult, triggerDownload]
   );
 
   return {

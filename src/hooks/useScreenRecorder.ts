@@ -6,6 +6,16 @@ import {
   RecordingQuality,
   VideoSource,
 } from '../types/studio';
+import {
+  buildDisplayCaptureConstraints,
+  computeTargetBitrate,
+  getCodecFamilyFromMimeOrId,
+  getCrisp2DContext,
+  getPhysicalDisplayBounds,
+  getTargetAudioBitrate,
+  selectPreferredRecordingMime,
+  shouldSnap1to1Draw,
+} from '../utils/encodingProfile';
 
 export interface RecorderOptions {
   includeSystemAudio: boolean;
@@ -20,37 +30,6 @@ export interface RecorderOptions {
   maxDurationSeconds?: number;
   onMaxDurationReached?: () => void;
 }
-
-const QUALITY_PRESETS: Record<
-  RecordingQuality,
-  {
-    maxWidth?: number;
-    maxHeight?: number;
-    videoBitsPerSecond: number;
-    audioBitsPerSecond: number;
-    nativeExact: boolean;
-  }
-> = {
-  medium: {
-    maxWidth: 1280,
-    maxHeight: 720,
-    videoBitsPerSecond: 3_000_000,
-    audioBitsPerSecond: 128_000,
-    nativeExact: false,
-  },
-  good: {
-    maxWidth: 1920,
-    maxHeight: 1080,
-    videoBitsPerSecond: 8_000_000,
-    audioBitsPerSecond: 160_000,
-    nativeExact: false,
-  },
-  excellent: {
-    videoBitsPerSecond: 28_000_000,
-    audioBitsPerSecond: 192_000,
-    nativeExact: true,
-  },
-};
 
 export type RecorderNoticeKey =
   | 'browserNoScreenCapture'
@@ -112,6 +91,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   const isCancellingRef = useRef<boolean>(false);
   const elapsedSecondsRef = useRef<number>(0);
   const cropIntervalRef = useRef<number | null>(null);
+  const cropRvfcRef = useRef<{ video: HTMLVideoElement; id: number } | null>(null);
   const cropPollIntervalRef = useRef<number | null>(null);
   const cropVideoRef = useRef<HTMLVideoElement | null>(null);
   const cropStreamRef = useRef<MediaStream | null>(null);
@@ -129,6 +109,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
     if (cropIntervalRef.current !== null) {
       window.clearInterval(cropIntervalRef.current);
       cropIntervalRef.current = null;
+    }
+    if (cropRvfcRef.current) {
+      const rvfc = cropRvfcRef.current;
+      const vidWithRvfc = rvfc.video as HTMLVideoElement & {
+        cancelVideoFrameCallback?: (handle: number) => void;
+      };
+      vidWithRvfc.cancelVideoFrameCallback?.(rvfc.id);
+      cropRvfcRef.current = null;
     }
     if (cropPollIntervalRef.current !== null) {
       window.clearInterval(cropPollIntervalRef.current);
@@ -178,28 +166,17 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       chunksRef.current = [];
       webcamChunksRef.current = [];
 
-      const preset = QUALITY_PRESETS[options.quality || 'excellent'];
+      const quality: RecordingQuality = options.quality || 'excellent';
       const useWindowPopupComposite = Boolean(
         options.desktopTarget && !options.desktopTarget.isScreen && options.includeWindowPopups
       );
 
-      const videoConstraints: MediaTrackConstraints & { resizeMode?: string; cursor?: string } = {
-        frameRate:
-          options.fps === 120
-            ? { ideal: 120 }
-            : { ideal: options.fps, max: options.fps },
-      };
-
-      if (options.hideSystemCursor) {
-        videoConstraints.cursor = 'never';
-      }
-
-      if (preset.nativeExact || useWindowPopupComposite) {
-        videoConstraints.resizeMode = 'none';
-      } else if (preset.maxWidth && preset.maxHeight) {
-        videoConstraints.width = { ideal: preset.maxWidth, max: preset.maxWidth };
-        videoConstraints.height = { ideal: preset.maxHeight, max: preset.maxHeight };
-      }
+      const videoConstraints = buildDisplayCaptureConstraints(
+        quality,
+        options.fps,
+        Boolean(options.hideSystemCursor),
+        useWindowPopupComposite
+      );
 
       const kadrDesktopBridge = (window as unknown as {
         kadrDesktop?: {
@@ -312,12 +289,12 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
 
       displayStreamRef.current = displayStream;
 
-      // Hint encoder to preserve sharp UI/text details in screen captures
+      // Hint encoder to preserve razor-sharp UI/text details in screen captures across all quality levels
       const videoTrack = displayStream.getVideoTracks()[0];
       if (videoTrack) {
         try {
           if ('contentHint' in videoTrack) {
-            videoTrack.contentHint = preset.nativeExact ? 'detail' : 'motion';
+            videoTrack.contentHint = 'detail';
           }
         } catch {
           // Ignore unsupported contentHint assignment
@@ -381,8 +358,11 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
 
             let outW = initialCrop.pixelWidth;
             let outH = initialCrop.pixelHeight;
-            if (!preset.nativeExact && preset.maxWidth && preset.maxHeight) {
-              const scale = Math.min(1, preset.maxWidth / outW, preset.maxHeight / outH);
+            if (quality !== 'excellent') {
+              const isPortraitCrop = outH > outW;
+              const capW = quality === 'good' ? (isPortraitCrop ? 1080 : 1920) : isPortraitCrop ? 720 : 1280;
+              const capH = quality === 'good' ? (isPortraitCrop ? 1920 : 1080) : isPortraitCrop ? 1280 : 720;
+              const scale = Math.min(1, capW / Math.max(1, outW), capH / Math.max(1, outH));
               outW = Math.round(outW * scale);
               outH = Math.round(outH * scale);
             }
@@ -392,30 +372,91 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             const cropCanvas = document.createElement('canvas');
             cropCanvas.width = outW;
             cropCanvas.height = outH;
-            const cropCtx = cropCanvas.getContext('2d', { alpha: false });
+            const cropCtx = getCrisp2DContext(cropCanvas, { alpha: false });
 
             if (cropCtx) {
               let activeCrop = initialCrop;
               let fetchingCrop = false;
+
+              let croppedStream = cropCanvas.captureStream(0);
+              let croppedTrack = croppedStream.getVideoTracks()[0] as
+                | (MediaStreamTrack & { requestFrame?: () => void })
+                | undefined;
+              const supportsRequestFrame = Boolean(
+                croppedTrack && typeof croppedTrack.requestFrame === 'function'
+              );
+              if (!supportsRequestFrame) {
+                croppedStream.getTracks().forEach((t) => t.stop());
+                croppedStream = cropCanvas.captureStream(options.fps);
+                croppedTrack = croppedStream.getVideoTracks()[0] as
+                  | (MediaStreamTrack & { requestFrame?: () => void })
+                  | undefined;
+              }
+              cropStreamRef.current = croppedStream;
+
+              if (croppedTrack) {
+                try {
+                  if ('contentHint' in croppedTrack) {
+                    croppedTrack.contentHint = 'detail';
+                  }
+                } catch {
+                  // ignore contentHint error
+                }
+                recordedVideoTrack = croppedTrack;
+              }
 
               const drawCropFrame = () => {
                 if (mediaRecorderRef.current?.state === 'paused') return;
                 const vw = cropVideo.videoWidth;
                 const vh = cropVideo.videoHeight;
                 if (vw <= 0 || vh <= 0) return;
-                const inset = vw > 64 && vh > 64 ? 1 : 0;
-                const sx = Math.max(inset, Math.min(vw - 2 - inset, activeCrop.x * vw));
-                const sy = Math.max(inset, Math.min(vh - 2 - inset, activeCrop.y * vh));
-                const sw = Math.max(2, Math.min(vw - sx - inset * 2, activeCrop.width * vw));
-                const sh = Math.max(2, Math.min(vh - sy - inset * 2, activeCrop.height * vh));
+
+                const sx = Math.max(0, Math.min(vw - 2, Math.round(activeCrop.x * vw)));
+                const sy = Math.max(0, Math.min(vh - 2, Math.round(activeCrop.y * vh)));
+                const sw = Math.max(2, Math.min(vw - sx, Math.round(activeCrop.width * vw)));
+                const sh = Math.max(2, Math.min(vh - sy, Math.round(activeCrop.height * vh)));
+
+                const snap = shouldSnap1to1Draw(0, 0, outW, outH, sw, sh);
+                if (snap.snapped) {
+                  cropCtx.imageSmoothingEnabled = false;
+                } else {
+                  cropCtx.imageSmoothingEnabled = true;
+                  cropCtx.imageSmoothingQuality = 'high';
+                }
                 cropCtx.drawImage(cropVideo, sx, sy, sw, sh, 0, 0, outW, outH);
+                if (supportsRequestFrame) {
+                  croppedTrack?.requestFrame?.();
+                }
               };
 
               drawCropFrame();
-              cropIntervalRef.current = window.setInterval(
-                drawCropFrame,
-                Math.max(8, Math.round(1000 / options.fps))
-              );
+
+              const cropVidRvfc = cropVideo as HTMLVideoElement & {
+                requestVideoFrameCallback?: (
+                  cb: (now: DOMHighResTimeStamp, metadata: unknown) => void
+                ) => number;
+              };
+              if (typeof cropVidRvfc.requestVideoFrameCallback === 'function') {
+                const minFrameGapMs = 1000 / options.fps;
+                let lastPushTime = 0;
+                const onCropFrame = (now: DOMHighResTimeStamp) => {
+                  if (!cropVideoRef.current || cropVideoRef.current !== cropVideo) return;
+                  if (now - lastPushTime >= minFrameGapMs * 0.8) {
+                    drawCropFrame();
+                    lastPushTime = now;
+                  }
+                  const nextId = cropVidRvfc.requestVideoFrameCallback!(onCropFrame);
+                  cropRvfcRef.current = { video: cropVideo, id: nextId };
+                };
+                const firstId = cropVidRvfc.requestVideoFrameCallback(onCropFrame);
+                cropRvfcRef.current = { video: cropVideo, id: firstId };
+              } else {
+                cropIntervalRef.current = window.setInterval(
+                  drawCropFrame,
+                  Math.max(8, Math.round(1000 / options.fps))
+                );
+              }
+
               cropPollIntervalRef.current = window.setInterval(() => {
                 if (fetchingCrop || !kadrDesktopBridge.getWindowCrop) return;
                 fetchingCrop = true;
@@ -432,20 +473,6 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
                     fetchingCrop = false;
                   });
               }, 50);
-
-              const croppedStream = cropCanvas.captureStream(options.fps);
-              cropStreamRef.current = croppedStream;
-              const croppedTrack = croppedStream.getVideoTracks()[0];
-              if (croppedTrack) {
-                try {
-                  if ('contentHint' in croppedTrack) {
-                    croppedTrack.contentHint = preset.nativeExact ? 'detail' : 'motion';
-                  }
-                } catch {
-                  // ignore contentHint error
-                }
-                recordedVideoTrack = croppedTrack;
-              }
             }
           }
         } catch {
@@ -512,6 +539,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       // Short 3-2-1 countdown so user can focus target window
       for (let c = 3; c >= 1; c--) {
         if (isCancellingRef.current) {
+          kadrDesktopBridge?.finishScreenSharePrompt?.(false).catch(() => {});
           kadrDesktopBridge?.prepareCaptureTarget?.(null).catch(() => {});
           cleanupStreams();
           setCountdown(null);
@@ -522,21 +550,24 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       }
       setCountdown(null);
 
-      // Select best supported recorder mimeType
-      const candidates = hasAnyAudio
-        ? [
-            'video/webm;codecs=vp9,opus',
-            'video/webm;codecs=vp8,opus',
-            'video/webm',
-            'video/mp4',
-          ]
-        : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+      // Select highest supported codec profile & proportional quality/FPS/resolution bitrate
+      const selectedMime = selectPreferredRecordingMime(hasAnyAudio, quality);
+      const trackSettings = recordedVideoTrack?.getSettings?.();
+      const physBounds = getPhysicalDisplayBounds();
+      const recWidth = Number(trackSettings?.width) || physBounds.physicalWidth;
+      const recHeight = Number(trackSettings?.height) || physBounds.physicalHeight;
+      const targetVideoBps = computeTargetBitrate({
+        width: recWidth,
+        height: recHeight,
+        fps: options.fps,
+        quality,
+        codecKind: getCodecFamilyFromMimeOrId(selectedMime || ''),
+      });
+      const targetAudioBps = getTargetAudioBitrate(quality);
 
-      const selectedMime = candidates.find((m) => MediaRecorder.isTypeSupported(m));
-      const fpsBitrateFactor = options.fps === 120 ? 1.45 : options.fps === 60 ? 1.15 : 1;
       const recorderOptions: MediaRecorderOptions = {
-        videoBitsPerSecond: Math.round(preset.videoBitsPerSecond * fpsBitrateFactor),
-        ...(hasAnyAudio ? { audioBitsPerSecond: preset.audioBitsPerSecond } : {}),
+        videoBitsPerSecond: targetVideoBps,
+        ...(hasAnyAudio ? { audioBitsPerSecond: targetAudioBps } : {}),
         ...(selectedMime ? { mimeType: selectedMime } : {}),
       };
 
@@ -559,13 +590,25 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
 
       const recordedCursorTrack: CursorPoint[] = [];
       let cursorPollId: number | null = null;
+      let cursorPollInFlight = false;
       let prevLeftDown = false;
       const kadrDesktop = kadrDesktopBridge;
 
       if (kadrDesktop?.getCursorNormalized) {
-        kadrDesktop.startCursorTracker?.(options.cursorConfig).catch(() => {});
+        await Promise.race([
+          kadrDesktop.startCursorTracker?.(options.cursorConfig).catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 120)),
+        ]);
+        const cursorPollIntervalMs = options.fps >= 120 ? 8 : options.fps >= 60 ? 14 : 25;
         cursorPollId = window.setInterval(async () => {
-          if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') return;
+          if (
+            cursorPollInFlight ||
+            !mediaRecorderRef.current ||
+            mediaRecorderRef.current.state !== 'recording'
+          ) {
+            return;
+          }
+          cursorPollInFlight = true;
           try {
             const sampleTimeMs = performance.now();
             const pt = await kadrDesktop.getCursorNormalized!();
@@ -590,8 +633,10 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             });
           } catch {
             // Ignore transient cursor read error
+          } finally {
+            cursorPollInFlight = false;
           }
-        }, 33);
+        }, cursorPollIntervalMs);
       }
 
       // Optional concurrent webcam video-only recorder using cloned video track
@@ -650,6 +695,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           }
         }
         kadrDesktop?.stopCursorTracker?.().catch(() => {});
+        kadrDesktop?.finishScreenSharePrompt?.(false).catch(() => {});
         kadrDesktop?.prepareCaptureTarget?.(null).catch(() => {});
         const wasCancelled = isCancellingRef.current;
         const webcamChunksSnapshot = [...webcamChunksRef.current];
@@ -684,16 +730,19 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }
 
         const probed = await probeVideoMetadata(url, Math.max(1, elapsedSecondsRef.current));
+        const ext = mime.includes('mp4') ? 'mp4' : 'webm';
         onComplete(
           {
             url,
-            name: `screen-recording-${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.webm`,
+            name: `screen-recording-${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.${ext}`,
             width: probed.width,
             height: probed.height,
             duration: probed.duration,
             hasAudio: hasAnyAudio,
             origin: 'recorded',
             cursorTrack: recordedCursorTrack.length > 0 ? recordedCursorTrack : undefined,
+            capturedQuality: quality,
+            capturedFps: options.fps,
           },
           recordedWebcam
         );

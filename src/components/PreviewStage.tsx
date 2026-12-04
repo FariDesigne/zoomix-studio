@@ -36,6 +36,7 @@ import {
   renderStudioFrame,
 } from '../utils/canvasRenderer';
 import { computeCameraStateAtTime } from '../utils/easing';
+import { getCrisp2DContext } from '../utils/encodingProfile';
 import { projectCardCornerToCanvas } from '../utils/perspective3d';
 import { getOutputDimensions } from '../utils/presets';
 import {
@@ -318,7 +319,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const drawFrame = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = getCrisp2DContext(canvas, { alpha: false });
     if (!ctx) return;
 
     if (canvas.width !== dims.width || canvas.height !== dims.height) {

@@ -261,6 +261,8 @@ export interface VideoSource {
   hasAudio: boolean;
   origin: 'recorded' | 'uploaded' | 'sample';
   cursorTrack?: CursorPoint[];
+  capturedQuality?: RecordingQuality;
+  capturedFps?: 30 | 60 | 120;
 }
 
 export interface DesktopCaptureSource {
@@ -301,6 +303,8 @@ export interface SavedProjectSummary {
     hasAudio: boolean;
     origin: 'recorded' | 'uploaded' | 'sample';
     cursorTrack?: CursorPoint[];
+    capturedQuality?: RecordingQuality;
+    capturedFps?: 30 | 60 | 120;
   };
   frame: FrameConfig;
   background: BackgroundConfig;
