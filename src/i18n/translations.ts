@@ -52,6 +52,11 @@ export interface Translations {
   captureFilterAll: string;
   captureFilterWindows: string;
   captureFilterScreens: string;
+  captureTabFullScreen: string;
+  captureTabWindow: string;
+  captureStartSharingBtn: string;
+  captureSystemAudioToggle: string;
+  captureLoadingSources: string;
   captureSourceScreenLabel: string;
   captureSourceWindowLabel: string;
   capturePickerEmpty: string;
@@ -68,6 +73,7 @@ export interface Translations {
   traceCursorBtn: string;
   tracingCursorHint: string;
   followCursorInZoomLabel: string;
+  followCursorToolbarBtn: string;
   clearCursorTrackBtn: string;
   cursorTrackPointsCount: (count: number) => string;
   speedLabel: string;
@@ -356,8 +362,14 @@ export interface Translations {
   // Export Modal
   exportModalTitle: string;
   exportResolutionLabel: string;
+  exportResolutionSource: string;
   exportFpsLabel: string;
   exportFormatLabel: string;
+  exportQualityLabel: string;
+  exportQualityMedium: string;
+  exportQualityGood: string;
+  exportQualityExcellent: string;
+  exportCodecUnsupportedTag: string;
   exportBrowserSupportWarning: string;
   exportAudioMissingWarning: string;
   startExportBtn: string;
@@ -440,13 +452,13 @@ const ar: Translations = {
   systemAudioLabel: 'تضمين صوت النظام أو التبويب',
   micAudioLabel: 'تضمين صوت الميكروفون',
   fpsLabel: 'معدل الإطارات',
-  recordingQualityLabel: 'جودة التسجيل',
-  qualityMediumLabel: 'متوسطة',
-  qualityGoodLabel: 'جيدة',
-  qualityExcellentLabel: 'ممتازة',
-  qualityMediumHint: '720p · حجم خفيف',
-  qualityGoodHint: '1080p · جودة متوازنة',
-  qualityExcellentHint: 'الدقة الأصلية الكاملة (طبق الأصل)',
+  recordingQualityLabel: 'دقة التسجيل',
+  qualityMediumLabel: '720p',
+  qualityGoodLabel: '1080p',
+  qualityExcellentLabel: '4K',
+  qualityMediumHint: '720p HD · جودة واضحة وحجم خفيف',
+  qualityGoodHint: '1080p Full HD · دقة عالية ومتوازنة',
+  qualityExcellentHint: '4K · الدقة الأصلية الكاملة (طبق الأصل)',
   startRecordingBtn: 'بدء التسجيل الآن',
   stopRecordingBtn: 'إنهاء وتحرير الفيديو',
   pauseRecordingBtn: 'إيقاف مؤقت',
@@ -465,10 +477,15 @@ const ar: Translations = {
     'نافذة المعاينة تمنع تسجيل الشاشة. افتح التطبيق في تبويب مستقل أو ارفع فيديو من جهازك.',
   openInNewTabBtn: 'فتح في تبويب مستقل',
   fileDecodeError: 'تعذر تشغيل صيغة هذا الفيديو. يُنصح بملف MP4 أو WebM.',
-  capturePickerTitle: 'اختر النافذة أو الشاشة للتصوير',
+  capturePickerTitle: 'اختر ما تريد مشاركته',
   captureFilterAll: 'الكل',
   captureFilterWindows: 'النوافذ المفتوحة',
   captureFilterScreens: 'الشاشات',
+  captureTabFullScreen: 'الشاشة بالكامل',
+  captureTabWindow: 'نافذة',
+  captureStartSharingBtn: 'بدء المشاركة',
+  captureSystemAudioToggle: 'تضمين صوت النظام',
+  captureLoadingSources: 'جاري فحص الشاشات والنوافذ المفتوحة...',
   captureSourceScreenLabel: 'شاشة كاملة',
   captureSourceWindowLabel: 'نافذة برنامج',
   capturePickerEmpty: 'لم يتم العثور على نوافذ أو شاشات متاحة.',
@@ -484,6 +501,7 @@ const ar: Translations = {
   traceCursorBtn: 'تتبع الماوس مباشرة',
   tracingCursorHint: 'شغّل الفيديو أو اسحب/انقر فوق الشاشة لتسجيل مسار المؤشر (Esc للإنهاء)',
   followCursorInZoomLabel: 'متابعة عدسة الزوم لحركة المؤشر',
+  followCursorToolbarBtn: 'متابعة المؤشر',
   clearCursorTrackBtn: 'مسح المسار',
   cursorTrackPointsCount: (count) => `${count} نقطة مسجلة`,
   speedLabel: 'السرعة',
@@ -772,10 +790,16 @@ const ar: Translations = {
 
   exportModalTitle: 'تصدير الفيديو النهائي',
   exportResolutionLabel: 'دقة التصدير',
-  exportFpsLabel: 'معدل الإطارات',
+  exportResolutionSource: 'الأصل (1:1)',
+  exportFpsLabel: 'معدل الإطارات (CFR)',
   exportFormatLabel: 'صيغة الترميز',
-  exportBrowserSupportWarning: 'ترميز MP4 غير متاح هنا؛ تم اختيار WebM تلقائياً.',
-  exportAudioMissingWarning: 'الفيديو بدون صوت؛ سيتم تصدير الصورة فقط.',
+  exportQualityLabel: 'جودة الضغط',
+  exportQualityMedium: 'متوسطة',
+  exportQualityGood: 'عالية',
+  exportQualityExcellent: 'ممتازة',
+  exportCodecUnsupportedTag: 'غير مدعوم على هذا الجهاز',
+  exportBrowserSupportWarning: 'بعض صيغ MP4 غير مدعومة على هذا الجهاز؛ تم اختيار أفضل صيغة متاحة.',
+  exportAudioMissingWarning: 'الفيديو بدون مسار صوتي؛ سيتم تصدير الصورة فقط.',
   startExportBtn: 'بدء التصدير والتحميل',
   cancelExportBtn: 'إلغاء التصدير',
   exportingProgress: (pct) => `جاري تصيير الإطارات... ${pct}%`,
@@ -783,7 +807,7 @@ const ar: Translations = {
   exportCompleteTitle: 'تم تصدير الفيديو وتحميله بنجاح',
   downloadAgainBtn: 'تحميل الملف مرة أخرى',
   closeBtn: 'إغلاق',
-  exportFailedError: 'تعذر إكمال التصدير. جرّب صيغة WebM VP8 أو دقة 720p.',
+  exportFailedError: 'تعذر إكمال التصدير بهذه الإعدادات. جرّب MP4 · H.264 أو خفّض الدقة.',
 
   savedProjectsTitle: 'المشاريع المحفوظة',
   savedProjectsEmpty: 'لا توجد مشاريع محفوظة بعد.',
@@ -867,13 +891,13 @@ const en: Translations = {
   systemAudioLabel: 'Include system or tab audio',
   micAudioLabel: 'Include microphone audio',
   fpsLabel: 'Frame rate',
-  recordingQualityLabel: 'Recording quality',
-  qualityMediumLabel: 'Medium',
-  qualityGoodLabel: 'Good',
-  qualityExcellentLabel: 'Excellent',
-  qualityMediumHint: '720p · Compact file size',
-  qualityGoodHint: '1080p · Balanced clarity',
-  qualityExcellentHint: 'Native original resolution',
+  recordingQualityLabel: 'Recording resolution',
+  qualityMediumLabel: '720p',
+  qualityGoodLabel: '1080p',
+  qualityExcellentLabel: '4K',
+  qualityMediumHint: '720p HD · Clear & compact size',
+  qualityGoodHint: '1080p Full HD · High clarity',
+  qualityExcellentHint: '4K · Full native original resolution',
   startRecordingBtn: 'Start Recording',
   stopRecordingBtn: 'Finish & Edit',
   pauseRecordingBtn: 'Pause',
@@ -892,10 +916,15 @@ const en: Translations = {
     'Embedded preview blocks screen capture. Open in a standalone tab or upload a video.',
   openInNewTabBtn: 'Open in New Tab',
   fileDecodeError: 'Could not decode this video format. Try MP4 or WebM.',
-  capturePickerTitle: 'Choose Window or Screen to Record',
+  capturePickerTitle: 'Choose what to share',
   captureFilterAll: 'All',
   captureFilterWindows: 'App Windows',
   captureFilterScreens: 'Screens',
+  captureTabFullScreen: 'Full Screen',
+  captureTabWindow: 'Window',
+  captureStartSharingBtn: 'Start Sharing',
+  captureSystemAudioToggle: 'Include system audio',
+  captureLoadingSources: 'Scanning available screens and windows...',
   captureSourceScreenLabel: 'Full Screen',
   captureSourceWindowLabel: 'App Window',
   capturePickerEmpty: 'No screens or application windows detected.',
@@ -911,6 +940,7 @@ const en: Translations = {
   traceCursorBtn: 'Trace Cursor Live',
   tracingCursorHint: 'Play or click/drag to record cursor path (Esc to exit)',
   followCursorInZoomLabel: 'Zoom lens follows cursor track',
+  followCursorToolbarBtn: 'Follow Cursor',
   clearCursorTrackBtn: 'Clear Track',
   cursorTrackPointsCount: (count) => `${count} tracked points`,
   speedLabel: 'Speed',
@@ -1199,10 +1229,16 @@ const en: Translations = {
 
   exportModalTitle: 'Export Final Video',
   exportResolutionLabel: 'Export Resolution',
-  exportFpsLabel: 'Frame Rate',
+  exportResolutionSource: 'Source (1:1)',
+  exportFpsLabel: 'Frame Rate (CFR)',
   exportFormatLabel: 'Container & Codec',
-  exportBrowserSupportWarning: 'Direct MP4 is unavailable in this browser; WebM selected.',
-  exportAudioMissingWarning: 'No audio track; exporting video only.',
+  exportQualityLabel: 'Encoding Quality',
+  exportQualityMedium: 'Medium',
+  exportQualityGood: 'High',
+  exportQualityExcellent: 'Excellent',
+  exportCodecUnsupportedTag: 'Unsupported on this device',
+  exportBrowserSupportWarning: 'Selected MP4 encoder is unavailable on this hardware; switched to best supported option.',
+  exportAudioMissingWarning: 'No audio track detected; exporting video only.',
   startExportBtn: 'Start Export & Download',
   cancelExportBtn: 'Cancel Export',
   exportingProgress: (pct) => `Rendering frames... ${pct}%`,
@@ -1210,7 +1246,7 @@ const en: Translations = {
   exportCompleteTitle: 'Video exported and downloaded',
   downloadAgainBtn: 'Download Again',
   closeBtn: 'Close',
-  exportFailedError: 'Export failed. Try WebM VP8 or 720p resolution.',
+  exportFailedError: 'Export failed with current encoder settings. Try MP4 · H.264 or 1080p.',
 
   savedProjectsTitle: 'Saved Projects',
   savedProjectsEmpty: 'No saved projects yet.',

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
-  Crosshair,
   Volume2,
   VolumeX,
   Circle,
@@ -31,8 +30,10 @@ import {
   canvasPointToSourceNormalized,
   computeCalloutBoundsInCard,
   computeCardLayout,
+  computeFloatingTextCalloutMetrics,
   computeMediaOverlayRect,
   computeOverlayRectInCard,
+  computeTimedFade,
   renderStudioFrame,
 } from '../utils/canvasRenderer';
 import { computeCameraStateAtTime } from '../utils/easing';
@@ -75,7 +76,6 @@ interface PreviewStageProps {
   mediaOverlayDrawables: Record<string, HTMLImageElement | HTMLVideoElement | null>;
   hasLiveMediaOverlay: boolean;
   mediaVersion: number;
-  isPickingFocus: boolean;
   videoFrameVersion: number;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   fullscreenToggleRef?: React.MutableRefObject<(() => void) | null>;
@@ -85,7 +85,6 @@ interface PreviewStageProps {
   onScrubEnd?: () => void;
   onChangePlaybackRate: (rate: number) => void;
   onToggleMute: () => void;
-  onTogglePickFocus: () => void;
   onPickFocusCoordinates: (x: number, y: number) => void;
   onSelectOverlay: (id: string | null) => void;
   onUpdateOverlay: (id: string, patch: Partial<OverlayEffectSegment>) => void;
@@ -152,7 +151,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   mediaOverlayDrawables,
   hasLiveMediaOverlay,
   mediaVersion,
-  isPickingFocus,
   videoFrameVersion,
   videoRef,
   fullscreenToggleRef,
@@ -162,7 +160,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   onScrubEnd,
   onChangePlaybackRate,
   onToggleMute,
-  onTogglePickFocus,
   onPickFocusCoordinates,
   onSelectOverlay,
   onUpdateOverlay,
@@ -356,9 +353,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
 
     if (!drawable) return;
 
-    const showReticle =
-      Boolean(selectedSegment) &&
-      (isPickingFocus || !isPlaying);
+    const showReticle = Boolean(selectedSegment) && !isPlaying;
 
     const effectiveCursorTime =
       drawable instanceof HTMLVideoElement &&
@@ -409,7 +404,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     mediaOverlays,
     mediaOverlayDrawables,
     mediaVersion,
-    isPickingFocus,
     isPlaying,
     selectedSegment,
     videoFrameVersion,
@@ -533,7 +527,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     // 1. Hit-test top-most visible MediaOverlayLayer first for instant select + drag
-    if (!isPickingFocus && canvasRef.current && mediaOverlays.length > 0) {
+    if (canvasRef.current && mediaOverlays.length > 0) {
       const rect = canvasRef.current.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         const ptX = ((e.clientX - rect.left) / rect.width) * dims.width;
@@ -587,25 +581,13 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
           e.clientY - info.reticleClientY
         );
         const canDirectGrab = !isPlaying && distToReticle <= 34;
-        if (isPickingFocus || canDirectGrab) {
-          let startFocusX = selectedSegment.focusX;
-          let startFocusY = selectedSegment.focusY;
-
-          if (isPickingFocus) {
-            const target = mapClientToSource(e.clientX, e.clientY);
-            if (target) {
-              startFocusX = Number(target.x.toFixed(3));
-              startFocusY = Number(target.y.toFixed(3));
-              onPickFocusCoordinates(startFocusX, startFocusY);
-            }
-          }
-
+        if (canDirectGrab) {
           e.currentTarget.setPointerCapture(e.pointerId);
           focusDragRef.current = {
             startClientX: e.clientX,
             startClientY: e.clientY,
-            startFocusX,
-            startFocusY,
+            startFocusX: selectedSegment.focusX,
+            startFocusY: selectedSegment.focusY,
             drawnDisplayW: info.drawnDisplayW,
             drawnDisplayH: info.drawnDisplayH,
           };
@@ -614,8 +596,56 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       }
     }
 
-    // 2. Allow clicking directly on any active Callout / Spotlight / Blur overlay on the canvas
-    if (!isPlaying && !isPickingFocus && canvasRef.current) {
+    // 1.5 Hit-test floating text callouts across the entire canvas (above/below/over video)
+    if (!isPlaying && canvasRef.current && calloutLayers.length > 0) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const ptCanvasX = ((e.clientX - rect.left) / rect.width) * dims.width;
+        const ptCanvasY = ((e.clientY - rect.top) / rect.height) * dims.height;
+        const scaleToRef = Math.min(dims.width, dims.height) / 1080;
+        const activeTextCallouts = calloutLayers.filter(
+          (c) => c.kind === 'text' && currentTime >= c.startTime && currentTime <= c.endTime
+        );
+        for (let i = activeTextCallouts.length - 1; i >= 0; i--) {
+          const callout = activeTextCallouts[i];
+          const m = computeFloatingTextCalloutMetrics(
+            callout,
+            dims.width,
+            dims.height,
+            scaleToRef,
+            canvasRef.current.getContext('2d')
+          );
+          const pad = 6 * scaleToRef;
+          if (
+            ptCanvasX >= m.x - pad &&
+            ptCanvasX <= m.x + m.w + pad &&
+            ptCanvasY >= m.y - pad &&
+            ptCanvasY <= m.y + m.h + pad
+          ) {
+            onSelectCallout(callout.id);
+            e.currentTarget.setPointerCapture(e.pointerId);
+            calloutDragRef.current = {
+              calloutId: callout.id,
+              handle: 'move',
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              initX: callout.x,
+              initY: callout.y,
+              initW: callout.width,
+              initH: callout.height,
+              initTargetX: callout.targetX ?? Math.min(0.95, callout.x + 0.14),
+              initTargetY: callout.targetY ?? Math.max(0.05, callout.y - 0.1),
+              drawnDisplayW: Math.max(1, rect.width),
+              drawnDisplayH: Math.max(1, rect.height),
+            };
+            return;
+          }
+        }
+      }
+    }
+
+    // 2. Allow clicking directly on any active Arrow/Box Callout / Spotlight / Blur overlay on the video card
+    if (!isPlaying && canvasRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
       const pt = mapClientToSource(e.clientX, e.clientY);
       if (pt && rect.width > 0 && rect.height > 0) {
@@ -627,7 +657,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
         const scaleY = rect.height / dims.height;
 
         const activeCallouts = calloutLayers.filter(
-          (c) => currentTime >= c.startTime && currentTime <= c.endTime
+          (c) => c.kind !== 'text' && currentTime >= c.startTime && currentTime <= c.endTime
         );
         for (let i = activeCallouts.length - 1; i >= 0; i--) {
           const callout = activeCallouts[i];
@@ -729,9 +759,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     }
 
     // 3. Clicking empty video area clears active on-screen selection for clean preview
-    if (!isPickingFocus) {
-      clearAllSelections();
-    }
+    clearAllSelections();
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -793,7 +821,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       return;
     }
 
-    if (!isPlaying && selectedSegment && !isPickingFocus) {
+    if (!isPlaying && selectedSegment) {
       const info = getReticleScreenInfo();
       if (info) {
         const dist = Math.hypot(
@@ -840,7 +868,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const activeSelectedOverlay =
     selectedOverlay &&
     !isPlaying &&
-    !isPickingFocus &&
     currentTime >= selectedOverlay.startTime &&
     currentTime <= selectedOverlay.endTime
       ? selectedOverlay
@@ -1046,7 +1073,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const isSelectedMediaVisible =
     selectedMediaLayer &&
     selectedMediaLayer.visible &&
-    !isPickingFocus &&
     (selectedMediaLayer.alwaysVisible !== false ||
       (currentTime >= (selectedMediaLayer.startTime ?? 0) &&
         currentTime <= (selectedMediaLayer.endTime ?? Number.POSITIVE_INFINITY)))
@@ -1169,7 +1195,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
   const activeSelectedCallout =
     selectedCallout &&
     !isPlaying &&
-    !isPickingFocus &&
     currentTime >= selectedCallout.startTime &&
     currentTime <= selectedCallout.endTime
       ? selectedCallout
@@ -1182,6 +1207,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
         topPct: number;
         widthPct: number;
         heightPct: number;
+        borderRadiusPx?: number;
         placeBarBelow: boolean;
       }
     | {
@@ -1196,66 +1222,97 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     | null = null;
 
   if (activeSelectedCallout) {
-    const { camera, layout } = getCurrentFrameLayout();
     const scaleToRef = Math.min(dims.width, dims.height) / 1080;
-    const is3DActive =
-      Math.abs(camera.rotateX) > 0.05 ||
-      Math.abs(camera.rotateY) > 0.05 ||
-      Math.abs(camera.rotateZ) > 0.05;
 
-    const projectCanvasPt = (cx: number, cy: number) => {
-      if (!is3DActive) return { x: cx, y: cy };
-      const centerX = layout.cardX + layout.cardW / 2;
-      const centerY = layout.cardY + layout.cardH / 2;
-      return projectCardCornerToCanvas(cx - centerX, cy - centerY, {
-        cardCenterX: centerX,
-        cardCenterY: centerY,
-        cardWidth: layout.cardW,
-        cardHeight: layout.cardH,
-        rotateXDeg: camera.rotateX,
-        rotateYDeg: camera.rotateY,
-        rotateZDeg: camera.rotateZ,
-        perspectiveIntensity: camera.perspective,
-      });
-    };
-
-    if (activeSelectedCallout.kind === 'arrow') {
-      const tailRawX = layout.drawX + activeSelectedCallout.x * layout.drawW;
-      const tailRawY = layout.drawY + activeSelectedCallout.y * layout.drawH;
-      const tipRawX =
-        layout.drawX + (activeSelectedCallout.targetX ?? Math.min(0.95, activeSelectedCallout.x + 0.14)) * layout.drawW;
-      const tipRawY =
-        layout.drawY + (activeSelectedCallout.targetY ?? Math.max(0.05, activeSelectedCallout.y - 0.1)) * layout.drawH;
-      const tailProj = projectCanvasPt(tailRawX, tailRawY);
-      const tipProj = projectCanvasPt(tipRawX, tipRawY);
-      calloutGizmo = {
-        mode: 'arrow',
-        tailLeftPct: (tailProj.x / dims.width) * 100,
-        tailTopPct: (tailProj.y / dims.height) * 100,
-        tipLeftPct: (tipProj.x / dims.width) * 100,
-        tipTopPct: (tipProj.y / dims.height) * 100,
-        midLeftPct: (((tailProj.x + tipProj.x) * 0.5) / dims.width) * 100,
-        midTopPct: (((tailProj.y + tipProj.y) * 0.5) / dims.height) * 100,
-      };
-    } else {
-      const b = computeCalloutBoundsInCard(
+    if (activeSelectedCallout.kind === 'text') {
+      const m = computeFloatingTextCalloutMetrics(
         activeSelectedCallout,
-        layout.drawX,
-        layout.drawY,
-        layout.drawW,
-        layout.drawH,
-        scaleToRef
+        dims.width,
+        dims.height,
+        scaleToRef,
+        canvasRef.current?.getContext('2d')
       );
-      const proj = projectCanvasPt(b.cx, b.cy);
-      const topPct = ((proj.y - b.h / 2) / dims.height) * 100;
+      const fade = computeTimedFade(
+        activeSelectedCallout.startTime,
+        activeSelectedCallout.endTime,
+        activeSelectedCallout.transitionDuration,
+        currentTime
+      );
+      const animScale = fade > 0.01 ? 0.92 + 0.08 * fade : 1;
+      const w = m.w * animScale;
+      const h = m.h * animScale;
+      const displayScale = stageSize ? stageSize.width / dims.width : 1;
+      const topPct = ((m.cy - h / 2) / dims.height) * 100;
       calloutGizmo = {
-        mode: activeSelectedCallout.kind === 'box' ? 'box' : 'text',
-        leftPct: ((proj.x - b.w / 2) / dims.width) * 100,
+        mode: 'text',
+        leftPct: ((m.cx - w / 2) / dims.width) * 100,
         topPct,
-        widthPct: (b.w / dims.width) * 100,
-        heightPct: (b.h / dims.height) * 100,
+        widthPct: (w / dims.width) * 100,
+        heightPct: (h / dims.height) * 100,
+        borderRadiusPx: Math.max(0, m.radius * animScale * displayScale),
         placeBarBelow: topPct < 14,
       };
+    } else {
+      const { camera, layout } = getCurrentFrameLayout();
+      const is3DActive =
+        Math.abs(camera.rotateX) > 0.05 ||
+        Math.abs(camera.rotateY) > 0.05 ||
+        Math.abs(camera.rotateZ) > 0.05;
+
+      const projectCanvasPt = (cx: number, cy: number) => {
+        if (!is3DActive) return { x: cx, y: cy };
+        const centerX = layout.cardX + layout.cardW / 2;
+        const centerY = layout.cardY + layout.cardH / 2;
+        return projectCardCornerToCanvas(cx - centerX, cy - centerY, {
+          cardCenterX: centerX,
+          cardCenterY: centerY,
+          cardWidth: layout.cardW,
+          cardHeight: layout.cardH,
+          rotateXDeg: camera.rotateX,
+          rotateYDeg: camera.rotateY,
+          rotateZDeg: camera.rotateZ,
+          perspectiveIntensity: camera.perspective,
+        });
+      };
+
+      if (activeSelectedCallout.kind === 'arrow') {
+        const tailRawX = layout.drawX + activeSelectedCallout.x * layout.drawW;
+        const tailRawY = layout.drawY + activeSelectedCallout.y * layout.drawH;
+        const tipRawX =
+          layout.drawX + (activeSelectedCallout.targetX ?? Math.min(0.95, activeSelectedCallout.x + 0.14)) * layout.drawW;
+        const tipRawY =
+          layout.drawY + (activeSelectedCallout.targetY ?? Math.max(0.05, activeSelectedCallout.y - 0.1)) * layout.drawH;
+        const tailProj = projectCanvasPt(tailRawX, tailRawY);
+        const tipProj = projectCanvasPt(tipRawX, tipRawY);
+        calloutGizmo = {
+          mode: 'arrow',
+          tailLeftPct: (tailProj.x / dims.width) * 100,
+          tailTopPct: (tailProj.y / dims.height) * 100,
+          tipLeftPct: (tipProj.x / dims.width) * 100,
+          tipTopPct: (tipProj.y / dims.height) * 100,
+          midLeftPct: (((tailProj.x + tipProj.x) * 0.5) / dims.width) * 100,
+          midTopPct: (((tailProj.y + tipProj.y) * 0.5) / dims.height) * 100,
+        };
+      } else {
+        const b = computeCalloutBoundsInCard(
+          activeSelectedCallout,
+          layout.drawX,
+          layout.drawY,
+          layout.drawW,
+          layout.drawH,
+          scaleToRef
+        );
+        const proj = projectCanvasPt(b.cx, b.cy);
+        const topPct = ((proj.y - b.h / 2) / dims.height) * 100;
+        calloutGizmo = {
+          mode: 'box',
+          leftPct: ((proj.x - b.w / 2) / dims.width) * 100,
+          topPct,
+          widthPct: (b.w / dims.width) * 100,
+          heightPct: (b.h / dims.height) * 100,
+          placeBarBelow: topPct < 14,
+        };
+      }
     }
   }
 
@@ -1263,6 +1320,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
     if (!activeSelectedCallout || !canvasRef.current) return;
     e.stopPropagation();
     const rect = canvasRef.current.getBoundingClientRect();
+    const isFloatingText = activeSelectedCallout.kind === 'text';
     const { layout } = getCurrentFrameLayout();
     const scaleX = rect.width / dims.width;
     const scaleY = rect.height / dims.height;
@@ -1278,8 +1336,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       initH: activeSelectedCallout.height,
       initTargetX: activeSelectedCallout.targetX ?? Math.min(0.95, activeSelectedCallout.x + 0.14),
       initTargetY: activeSelectedCallout.targetY ?? Math.max(0.05, activeSelectedCallout.y - 0.1),
-      drawnDisplayW: Math.max(1, layout.drawW * scaleX),
-      drawnDisplayH: Math.max(1, layout.drawH * scaleY),
+      drawnDisplayW: isFloatingText ? Math.max(1, rect.width) : Math.max(1, layout.drawW * scaleX),
+      drawnDisplayH: isFloatingText ? Math.max(1, rect.height) : Math.max(1, layout.drawH * scaleY),
     };
   };
 
@@ -1356,10 +1414,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       {/* Canvas Stage */}
       <div
         onPointerDown={(e) => {
-          if (
-            !isPickingFocus &&
-            (e.target === e.currentTarget || e.target === stageViewportRef.current)
-          ) {
+          if (e.target === e.currentTarget || e.target === stageViewportRef.current) {
             clearAllSelections();
           }
         }}
@@ -1385,11 +1440,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               onPointerCancel={handleCanvasPointerUp}
               onPointerLeave={() => setIsHoveringReticle(false)}
               className={`block w-full h-full rounded-lg shadow-2xl ring-1 ring-[#D3CDC1] dark:ring-[#2C3752] touch-none ${
-                isPickingFocus
-                  ? 'cursor-crosshair ring-2 ring-[#4F6EF7]'
-                  : isHoveringReticle
-                  ? 'cursor-grab active:cursor-grabbing'
-                  : ''
+                isHoveringReticle ? 'cursor-grab active:cursor-grabbing' : ''
               }`}
             />
 
@@ -1678,12 +1729,19 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                 top: `${calloutGizmo.topPct}%`,
                 width: `${calloutGizmo.widthPct}%`,
                 height: `${calloutGizmo.heightPct}%`,
+                ...(calloutGizmo.mode === 'text' && calloutGizmo.borderRadiusPx !== undefined
+                  ? { borderRadius: `${calloutGizmo.borderRadiusPx.toFixed(1)}px` }
+                  : {}),
               }}
               onPointerDown={(e) => startCalloutDrag(e, 'move')}
               onPointerMove={moveCalloutDrag}
               onPointerUp={endCalloutDrag}
               onPointerCancel={endCalloutDrag}
-              className="absolute z-20 cursor-move touch-none select-none rounded-lg border-2 border-dashed border-[#A855F7] shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+              className={`absolute z-20 cursor-move touch-none select-none border-dashed border-[#A855F7] ${
+                calloutGizmo.mode === 'text'
+                  ? 'border-[1.5px]'
+                  : 'rounded-lg border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]'
+              }`}
             >
               <div
                 onPointerDown={(e) => e.stopPropagation()}
@@ -1762,13 +1820,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             </>
           )}
 
-          {isPickingFocus && (
-            <div className="absolute top-3 inset-x-0 flex justify-center pointer-events-none">
-              <div className="bg-[#F7F5F0]/95 border-[#4F6EF7]/60 text-[#1A1C20] dark:bg-[#161D2E]/95 backdrop-blur-sm border dark:text-[#E2E8F0] px-3.5 py-1.5 rounded-lg text-xs font-medium shadow-lg">
-                {t.pickingFocusHint}
-              </div>
-            </div>
-          )}
           </div>
         </div>
       </div>
@@ -1861,20 +1912,6 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
             }`}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onTogglePickFocus}
-            disabled={!selectedSegment}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-              isPickingFocus
-                ? 'bg-[#4F6EF7] text-white border-[#4F6EF7]'
-                : 'bg-[#EAE6DD] hover:bg-[#DFDAD0] text-[#1A1C20] border-[#D3CDC1] dark:bg-[#192032] dark:hover:bg-[#232D45] dark:text-[#E2E8F0] dark:border-[#2E3A56]'
-            }`}
-          >
-            <Crosshair className="w-3.5 h-3.5" />
-            <span>{t.pickFocusPoint}</span>
           </button>
 
           <span className="hidden xl:inline text-xs text-[#5F6570] dark:text-[#7E889F] font-mono-tabular whitespace-nowrap ps-2 border-s border-[#DDD8CE] dark:border-[#2C3752]">

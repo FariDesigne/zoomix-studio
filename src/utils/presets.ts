@@ -3,6 +3,7 @@ import {
   AudioConfig,
   BackgroundConfig,
   CursorConfig,
+  ExportResolutionTier,
   FrameConfig,
   GradientPreset,
   ShortcutMap,
@@ -190,7 +191,7 @@ export function getOutputDimensions(
   aspectRatio: AspectRatioPreset,
   sourceWidth: number,
   sourceHeight: number,
-  resolutionTier: '720p' | '1080p' | 'source' = '1080p',
+  resolutionTier: ExportResolutionTier = '1080p',
   frame?: Pick<FrameConfig, 'padding' | 'showWindowBar'>
 ): { width: number; height: number } {
   const safeSrcW = Math.max(320, sourceWidth || 1920);
@@ -201,7 +202,7 @@ export function getOutputDimensions(
     let height = safeSrcH;
     if (resolutionTier === 'source') {
       let desiredScale = 1;
-      if (frame) {
+      if (frame && (frame.padding > 0 || frame.showWindowBar)) {
         const minBase = Math.min(safeSrcW, safeSrcH);
         const padRatio = Math.max(0, Math.min(0.4, frame.padding ?? 0));
         const barRatio = frame.showWindowBar ? 0.032 : 0;
@@ -214,8 +215,16 @@ export function getOutputDimensions(
       const maxEdgeLimit = frame ? 3840 : 4096;
       const maxAllowedByEdge = maxEdgeLimit / maxEdge;
       const finalScale = Math.min(desiredScale, maxAllowedByEdge);
-      width = Math.ceil(safeSrcW * finalScale);
-      height = Math.ceil(safeSrcH * finalScale);
+      width = Math.round(safeSrcW * finalScale);
+      height = Math.round(safeSrcH * finalScale);
+    } else if (resolutionTier === '4k') {
+      const targetLong = 3840;
+      const targetShort = 2160;
+      const maxW = safeSrcW >= safeSrcH ? targetLong : targetShort;
+      const maxH = safeSrcW >= safeSrcH ? targetShort : targetLong;
+      const ratio = Math.min(maxW / safeSrcW, maxH / safeSrcH);
+      width = Math.round(safeSrcW * ratio);
+      height = Math.round(safeSrcH * ratio);
     } else {
       const maxW = resolutionTier === '720p' ? (safeSrcW >= safeSrcH ? 1280 : 720) : safeSrcW >= safeSrcH ? 1920 : 1080;
       const maxH = resolutionTier === '720p' ? (safeSrcW >= safeSrcH ? 720 : 1280) : safeSrcW >= safeSrcH ? 1080 : 1920;
@@ -236,6 +245,13 @@ export function getOutputDimensions(
     '4:3': { w: 1440, h: 1080 },
   };
   const base = baseDims[aspectRatio];
+
+  if (resolutionTier === '4k') {
+    return {
+      width: Math.max(2, Math.round((base.w * 2) / 2) * 2),
+      height: Math.max(2, Math.round((base.h * 2) / 2) * 2),
+    };
+  }
 
   if (resolutionTier === 'source') {
     const maxBaseEdge = Math.max(base.w, base.h);

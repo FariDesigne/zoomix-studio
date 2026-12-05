@@ -1,10 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Download, CheckCircle2, AlertTriangle, Lock, KeyRound } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { ExportConfig } from '../hooks/useVideoExporter';
-import { ExportCodecOption, FrameConfig, VideoSource } from '../types/studio';
+import {
+  ExportCodecOption,
+  ExportResolutionTier,
+  FrameConfig,
+  VideoSource,
+} from '../types/studio';
 import {
   getDefaultExportResolutionForSource,
+  probeWebCodecsExportCodecs,
   resolveExportQuality,
 } from '../utils/encodingProfile';
 import { getOutputDimensions } from '../utils/presets';
@@ -48,14 +54,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onRequirePro,
   onClose,
 }) => {
-  const defaultCodec = codecOptions.find((c) => c.supported)?.id || 'webm-vp8';
-  const [resolution, setResolution] = useState<'720p' | '1080p' | 'source'>(() =>
+  const [resolution, setResolution] = useState<ExportResolutionTier>(() =>
     getDefaultExportResolutionForSource(source, isPro)
   );
   const [fps, setFps] = useState<30 | 60 | 120>(() =>
     isPro && source.capturedFps ? source.capturedFps : 30
   );
-  const [codecId, setCodecId] = useState<string>(defaultCodec);
+  const [liveCodecs, setLiveCodecs] = useState<ExportCodecOption[]>(codecOptions);
+  const [codecId, setCodecId] = useState<string>(
+    () =>
+      codecOptions.find((c) => c.id === 'mp4-h264' && c.supported)?.id ||
+      codecOptions[0]?.id ||
+      'mp4-h264'
+  );
 
   useEffect(() => {
     if (!isPro) {
@@ -63,23 +74,58 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setFps(30);
     } else {
       setResolution(getDefaultExportResolutionForSource(source, true));
-      if (source.capturedFps) {
-        setFps(source.capturedFps);
-      }
+      setFps(source.capturedFps || 60);
     }
   }, [isPro, source]);
 
-  const mp4Option = codecOptions.find((c) => c.extension === 'mp4');
-  const mp4Unsupported = Boolean(mp4Option && !mp4Option.supported);
-  const effectiveResolution = isPro ? resolution : '720p';
-  const effectiveFps = isPro ? fps : 30;
-  const outDims = getOutputDimensions(
-    frame.aspectRatio,
-    source.width,
-    source.height,
-    effectiveResolution,
-    frame
+  const effectiveResolution: ExportResolutionTier = isPro ? resolution : '720p';
+  const effectiveFps: 30 | 60 | 120 = isPro ? fps : 30;
+  const effectiveQuality = resolveExportQuality(effectiveResolution, source.capturedQuality);
+
+  const outDims = useMemo(
+    () =>
+      getOutputDimensions(
+        frame.aspectRatio,
+        source.width,
+        source.height,
+        effectiveResolution,
+        frame
+      ),
+    [effectiveResolution, frame, source.height, source.width]
   );
+
+  // Dynamically probe WebCodecs support (H.264 High Profile, HEVC H.265, VP9, VP8) for active dimensions & FPS
+  useEffect(() => {
+    let active = true;
+    void probeWebCodecsExportCodecs({
+      width: outDims.width,
+      height: outDims.height,
+      fps: effectiveFps,
+      quality: effectiveQuality,
+    }).then((probed) => {
+      if (!active) return;
+      setLiveCodecs(probed);
+      const currentSupported = probed.find((c) => c.id === codecId && c.supported);
+      if (!currentSupported) {
+        const fallback =
+          probed.find((c) => c.id === 'mp4-h264' && c.supported) ||
+          probed.find((c) => c.supported);
+        if (fallback) {
+          setCodecId(fallback.id);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [codecId, effectiveFps, effectiveQuality, outDims.height, outDims.width]);
+
+  const activeCodec =
+    liveCodecs.find((c) => c.id === codecId) ||
+    liveCodecs.find((c) => c.supported) ||
+    liveCodecs[0];
+  const mp4Option = liveCodecs.find((c) => c.id === 'mp4-h264');
+  const mp4Unsupported = Boolean(mp4Option && !mp4Option.supported);
   const effectiveDur = editedDuration ?? source.duration;
   const isDurationTrimmed = !isPro && effectiveDur > 60;
 
@@ -117,11 +163,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               />
             </div>
 
+            <p className="text-[11px] font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
+              {outDims.width} × {outDims.height} · {effectiveFps} FPS · {activeCodec?.label || 'MP4 · H.264'}
+            </p>
+
             <div className="flex justify-end pt-2">
               <button
                 type="button"
                 onClick={onCancelExport}
-                className="px-4 py-2 text-xs font-medium text-[#1A1C20] dark:text-[#CBD5E1] bg-[#EAE6DD] dark:bg-[#1D263B] hover:bg-[#DFDAD0] dark:hover:bg-[#26324E] border border-[#D3CDC1] dark:border-[#38476B] rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#1A1C20] dark:text-[#CBD5E1] bg-[#EAE6DD] dark:bg-[#1D263B] hover:bg-[#DFDAD0] dark:hover:bg-[#26324E] border border-[#D3CDC1] dark:border-[#38476B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t.cancelExportBtn}
               </button>
@@ -134,7 +184,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div>
                 <p className="text-sm font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">{t.exportCompleteTitle}</p>
                 <p className="text-xs font-mono-tabular text-[#4A4F5A] dark:text-[#98A2B8] mt-0.5">
-                  {exportedFilename} · {outDims.width} × {outDims.height}
+                  {exportedFilename} · {outDims.width} × {outDims.height} · {effectiveFps} FPS
                 </p>
               </div>
             </div>
@@ -143,14 +193,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-medium text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] cursor-pointer"
+                className="px-4 py-2 text-xs font-medium text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t.closeBtn}
               </button>
               <button
                 type="button"
                 onClick={onDownloadAgain}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>{t.downloadAgainBtn}</span>
@@ -159,7 +209,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Resolution */}
+            {/* Resolution: 720p HD (Free), 1080p FHD (Pro), 4K (Pro) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">{t.exportResolutionLabel}</span>
@@ -172,7 +222,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   [
                     { id: '720p', label: '720p HD' },
                     { id: '1080p', label: '1080p FHD' },
-                    { id: 'source', label: 'Source / 4K' },
+                    { id: '4k', label: '4K' },
                   ] as const
                 ).map((res) => {
                   const isLocked = !isPro && res.id !== '720p';
@@ -187,7 +237,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           setResolution(res.id);
                         }
                       }}
-                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 text-xs font-mono-tabular rounded-md transition-colors cursor-pointer ${
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-mono-tabular rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         !isLocked && effectiveResolution === res.id
                           ? 'bg-[#F7F5F0] dark:bg-[#232D45] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
                           : isLocked
@@ -208,10 +258,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             </div>
 
-            {/* Frame Rate & Format */}
+            {/* Frame Rate (30 Free, 60 / 120 Pro) & Format */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">{t.exportFpsLabel}</span>
+                <span className="block text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
+                  {t.exportFpsLabel}
+                </span>
                 <div className="grid grid-cols-3 gap-1 p-1 bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg">
                   {([30, 60, 120] as const).map((val) => {
                     const isLocked = !isPro && val !== 30;
@@ -226,7 +278,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                             setFps(val);
                           }
                         }}
-                        className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`inline-flex items-center justify-center gap-0.5 py-1.5 px-1 text-[11px] font-mono-tabular rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           !isLocked && effectiveFps === val
                             ? 'bg-[#F7F5F0] dark:bg-[#232D45] text-[#1A1C20] dark:text-[#F1F3F8] font-semibold shadow-xs'
                             : isLocked
@@ -256,9 +308,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   onChange={(e) => setCodecId(e.target.value)}
                   className="w-full px-3 py-2 text-xs bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg text-[#1A1C20] dark:text-[#F1F3F8] focus:outline-none focus:border-[#4F6EF7] cursor-pointer"
                 >
-                  {codecOptions.map((opt) => (
+                  {liveCodecs.map((opt) => (
                     <option key={opt.id} value={opt.id} disabled={!opt.supported}>
-                      {opt.label} {!opt.supported ? '(Unsupported)' : ''}
+                      {opt.label} {!opt.supported ? `(${t.exportCodecUnsupportedTag})` : ''}
                     </option>
                   ))}
                 </select>
@@ -285,7 +337,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
 
-            {/* Browser compatibility notices */}
+            {/* Compatibility notices */}
             {mp4Unsupported && (
               <div className="flex items-start gap-2 p-3 rounded-lg bg-[#FEF3C7] dark:bg-[#D97706]/10 border border-[#FCD34D] dark:border-[#D97706]/30 text-xs text-[#92400E] dark:text-[#FCD34D] leading-relaxed">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -311,7 +363,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     resolution: effectiveResolution,
                     fps: effectiveFps,
                     codecId,
-                    quality: resolveExportQuality(effectiveResolution, source.capturedQuality),
+                    quality: effectiveQuality,
                   })
                 }
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"

@@ -338,6 +338,7 @@ export async function saveProjectToDB(params: {
       cursorTrack: params.source.cursorTrack,
       capturedQuality: params.source.capturedQuality,
       capturedFps: params.source.capturedFps,
+      clickSoundBakedIn: params.source.clickSoundBakedIn,
     },
     frame: params.frame,
     background: {
@@ -472,6 +473,7 @@ export async function loadProjectFromDB(id: string): Promise<{
         cursorTrack: summary.sourceMeta.cursorTrack,
         capturedQuality: summary.sourceMeta.capturedQuality,
         capturedFps: summary.sourceMeta.capturedFps,
+        clickSoundBakedIn: summary.sourceMeta.clickSoundBakedIn,
       },
       bgImageUrl,
       bgmUrl,

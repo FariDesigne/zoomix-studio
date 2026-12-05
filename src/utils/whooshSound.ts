@@ -11,8 +11,8 @@ interface DecodedSampleBuffers {
   reverse: AudioBuffer;
 }
 
-const decodedPerCtx = new WeakMap<AudioContext, Map<string, DecodedSampleBuffers>>();
-const decodingPerCtx = new WeakMap<AudioContext, Map<string, Promise<DecodedSampleBuffers | null>>>();
+const decodedPerCtx = new WeakMap<BaseAudioContext, Map<string, DecodedSampleBuffers>>();
+const decodingPerCtx = new WeakMap<BaseAudioContext, Map<string, Promise<DecodedSampleBuffers | null>>>();
 
 function getSharedAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -66,7 +66,7 @@ function fetchAudioBytes(url: string): Promise<ArrayBuffer | null> {
 }
 
 function buildTrimmedAndReversedBuffers(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   decoded: AudioBuffer
 ): DecodedSampleBuffers {
   const numChannels = Math.max(1, decoded.numberOfChannels);
@@ -131,7 +131,7 @@ function buildTrimmedAndReversedBuffers(
   return { forward, reverse };
 }
 
-function getContextDecodedMap(ctx: AudioContext): Map<string, DecodedSampleBuffers> {
+function getContextDecodedMap(ctx: BaseAudioContext): Map<string, DecodedSampleBuffers> {
   let map = decodedPerCtx.get(ctx);
   if (!map) {
     map = new Map<string, DecodedSampleBuffers>();
@@ -141,7 +141,7 @@ function getContextDecodedMap(ctx: AudioContext): Map<string, DecodedSampleBuffe
 }
 
 function getContextDecodingMap(
-  ctx: AudioContext
+  ctx: BaseAudioContext
 ): Map<string, Promise<DecodedSampleBuffers | null>> {
   let map = decodingPerCtx.get(ctx);
   if (!map) {
@@ -152,7 +152,7 @@ function getContextDecodingMap(
 }
 
 async function ensureSampleDecodedForContext(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   url: string
 ): Promise<DecodedSampleBuffers | null> {
   if (!url) return null;
@@ -184,7 +184,7 @@ async function ensureSampleDecodedForContext(
 /**
  * Preloads and decodes the cinematic whoosh MP3 for zero-latency live preview and export.
  */
-export async function preloadCinematicWhoosh(externalCtx?: AudioContext | null): Promise<void> {
+export async function preloadCinematicWhoosh(externalCtx?: BaseAudioContext | null): Promise<void> {
   const ctx = externalCtx || getSharedAudioContext();
   if (!ctx) {
     await fetchAudioBytes(CINEMATIC_WHOOSH_URL);
@@ -198,7 +198,7 @@ export async function preloadCinematicWhoosh(externalCtx?: AudioContext | null):
  */
 export async function preloadCustomWhoosh(
   url: string | null | undefined,
-  externalCtx?: AudioContext | null
+  externalCtx?: BaseAudioContext | null
 ): Promise<void> {
   if (!url) return;
   const ctx = externalCtx || getSharedAudioContext();
@@ -213,7 +213,7 @@ export async function preloadCustomWhoosh(
  * Generates warm pink-weighted noise (Paul Kellet approximation)
  * so whoosh sweeps sound airy rather than harsh white static.
  */
-function createWarmNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
+function createWarmNoiseBuffer(ctx: BaseAudioContext, durationSec: number): AudioBuffer {
   const sampleCount = Math.max(256, Math.ceil(ctx.sampleRate * (durationSec + 0.08)));
   const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
   const out = buffer.getChannelData(0);
@@ -243,14 +243,14 @@ function createWarmNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuf
 }
 
 function playDecodedSampleBuffer(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   target: AudioNode,
   buffers: DecodedSampleBuffers,
   direction: 'in' | 'out',
   dur: number,
-  perceptualVol: number
+  perceptualVol: number,
+  now: number
 ): void {
-  const now = ctx.currentTime;
   const isIn = direction === 'in';
   const buf = isIn ? buffers.forward : buffers.reverse;
   const naturalDur = Math.max(0.1, buf.duration);
@@ -299,13 +299,13 @@ function playDecodedSampleBuffer(
 }
 
 function playSynthesizedCinematicFallback(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   target: AudioNode,
   direction: 'in' | 'out',
   dur: number,
-  vol: number
+  vol: number,
+  now: number
 ): void {
-  const now = ctx.currentTime;
   const isIn = direction === 'in';
   const masterGain = ctx.createGain();
   masterGain.connect(target);
@@ -371,8 +371,9 @@ export interface WhooshPlayParams {
   durationSec: number;
   volume?: number;
   customUrl?: string | null;
-  externalCtx?: AudioContext | null;
+  externalCtx?: BaseAudioContext | null;
   externalDest?: AudioNode | null;
+  atTime?: number;
 }
 
 /**
@@ -391,6 +392,7 @@ export function playWhooshSoundEffect(params: WhooshPlayParams): void {
     customUrl,
     externalCtx,
     externalDest,
+    atTime,
   } = params;
   if (!type || type === 'none') return;
 
@@ -402,7 +404,7 @@ export function playWhooshSoundEffect(params: WhooshPlayParams): void {
     if (!ctx) return;
 
     const target = externalDest || ctx.destination;
-    const now = ctx.currentTime;
+    const now = typeof atTime === 'number' && Number.isFinite(atTime) ? Math.max(0, atTime) : ctx.currentTime;
     const dur = Math.max(0.14, Math.min(3.0, durationSec));
     // Perceptual volume curve so 1%..100% scales smoothly to human hearing
     const vol = Math.pow(rawVol, 1.85);
@@ -414,16 +416,16 @@ export function playWhooshSoundEffect(params: WhooshPlayParams): void {
 
       const buffers = getContextDecodedMap(ctx).get(sampleUrl);
       if (buffers) {
-        playDecodedSampleBuffer(ctx, target, buffers, direction, dur, vol);
+        playDecodedSampleBuffer(ctx, target, buffers, direction, dur, vol, now);
         return;
       }
 
       void ensureSampleDecodedForContext(ctx, sampleUrl).then((loaded) => {
         if (ctx.state === 'closed') return;
         if (loaded) {
-          playDecodedSampleBuffer(ctx, target, loaded, direction, dur, vol);
+          playDecodedSampleBuffer(ctx, target, loaded, direction, dur, vol, now);
         } else if (type === 'cinematic') {
-          playSynthesizedCinematicFallback(ctx, target, direction, dur, vol);
+          playSynthesizedCinematicFallback(ctx, target, direction, dur, vol, now);
         }
       });
       return;

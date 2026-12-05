@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Trash2,
   Copy,
@@ -16,6 +16,8 @@ import {
   Square,
   Sparkles,
   X,
+  MousePointer2,
+  Check,
 } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import {
@@ -96,6 +98,8 @@ interface TimelineEditorProps {
   onDuplicateMediaOverlay: (id: string) => void;
   onDeleteMediaOverlay: (id: string) => void;
   onOpenMediaOverlaysTab?: () => void;
+  defaultFollowCursor?: boolean;
+  onToggleDefaultFollowCursor?: () => void;
 }
 
 type DragMode =
@@ -238,6 +242,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onDuplicateMediaOverlay,
   onDeleteMediaOverlay,
   onOpenMediaOverlaysTab,
+  defaultFollowCursor = true,
+  onToggleDefaultFollowCursor,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -245,6 +251,24 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   const suppressTransitionClickRef = useRef<boolean>(false);
   const [dragMode, setDragMode] = useState<DragMode | null>(null);
   const [timelineZoom, setTimelineZoom] = useState<number>(1);
+  const [trackWidthPx, setTrackWidthPx] = useState<number>(800);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setTrackWidthPx(w);
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, [timelineZoom]);
 
   const getTransitionName = (type?: ZoomTransitionType): string => {
     switch (type) {
@@ -893,14 +917,60 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onAddZoom}
-            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-md transition-colors cursor-pointer"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-            <span>{t.addZoomHere}</span>
-          </button>
+          {(() => {
+            const activeZoomForFollow =
+              zoomSegments.find((s) => s.id === selectedSegmentId) ||
+              zoomSegments.find((s) => currentTime >= s.startTime && currentTime <= s.endTime) ||
+              null;
+            const isFollowCursorEnabled = activeZoomForFollow
+              ? activeZoomForFollow.followCursor !== false
+              : defaultFollowCursor;
+            const handleToggleFollowCursorToolbar = () => {
+              const nextVal = !isFollowCursorEnabled;
+              if (activeZoomForFollow) {
+                onUpdateSegment(activeZoomForFollow.id, { followCursor: nextVal });
+              } else {
+                onToggleDefaultFollowCursor?.();
+              }
+            };
+            return (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleToggleFollowCursorToolbar}
+                  title={t.followCursorInZoomLabel}
+                  aria-label={t.followCursorInZoomLabel}
+                  aria-pressed={isFollowCursorEnabled}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                    isFollowCursorEnabled
+                      ? 'bg-[#4F6EF7]/15 border-[#4F6EF7] text-[#3B5BDB] dark:bg-[#4F6EF7]/20 dark:border-[#60A5FA] dark:text-[#93C5FD]'
+                      : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#333740] hover:bg-[#DFDAD0] dark:bg-[#192032] dark:border-[#2E3A56] dark:text-[#CBD5E1] dark:hover:bg-[#232D45]'
+                  }`}
+                >
+                  <span
+                    className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors ${
+                      isFollowCursorEnabled
+                        ? 'bg-[#4F6EF7] border-[#4F6EF7] text-white'
+                        : 'bg-[#F7F5F0] border-[#B9B2A5] dark:bg-[#0D101A] dark:border-[#3A4666]'
+                    }`}
+                  >
+                    {isFollowCursorEnabled && <Check className="w-2.5 h-2.5 stroke-[2.75]" />}
+                  </span>
+                  <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.followCursorToolbarBtn}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onAddZoom}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                  <span>{t.addZoomHere}</span>
+                </button>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -1059,29 +1129,39 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
               return (
                 <>
                   {/* Video Opening Transition */}
-                  {introActive && (
-                    <div
-                      style={{ left: '0%', width: `${Math.max(0.35, introWidthPct)}%` }}
-                      className="absolute top-1 bottom-1 rounded-l-md bg-[#4F6EF7]/30 border-r-2 border-[#60A5FA]/80 pointer-events-none z-20"
-                    />
-                  )}
-                  <div
-                    data-seg-control="true"
-                    style={
-                      introActive
-                        ? { left: '0%', width: `${introWidthPct}%`, minWidth: '82px' }
-                        : { left: '0.25%' }
-                    }
-                    className={`group absolute top-1/2 -translate-y-1/2 rounded-md border flex items-center justify-between gap-1 transition-colors z-30 ${
-                      introActive ? 'h-5 px-1.5' : 'w-5 h-5 justify-center'
-                    } ${
-                      introSelected
-                        ? 'bg-[#4F6EF7] border-white text-white shadow-md'
-                        : introActive
-                        ? 'bg-[#4F6EF7]/90 border-[#3B5BDB] text-white shadow-sm'
-                        : 'bg-[#F7F5F0]/95 hover:bg-[#4F6EF7] text-[#5F6570] hover:text-white border-[#C9C3B8] hover:border-[#4F6EF7] dark:bg-[#1D263B]/95 dark:text-[#CBD5E1] dark:border-[#384666] dark:hover:bg-[#4F6EF7] dark:hover:text-white'
-                    }`}
-                  >
+                  {(() => {
+                    const introPx = (introWidthPct / 100) * trackWidthPx;
+                    const showIntroLabel = introPx >= 76;
+                    const showIntroClear = introPx >= 36;
+                    return (
+                      <>
+                        {introActive && (
+                          <div
+                            style={{ left: '0%', width: `${Math.max(0.35, introWidthPct)}%` }}
+                            className="absolute top-1 bottom-1 rounded-l-md bg-[#4F6EF7]/30 border-r-2 border-[#60A5FA]/80 pointer-events-none z-20"
+                          />
+                        )}
+                        <div
+                          data-seg-control="true"
+                          style={
+                            introActive
+                              ? { left: '0%', width: `${introWidthPct}%`, minWidth: '12px' }
+                              : { left: '0%' }
+                          }
+                          className={`group/seam absolute flex items-center justify-between gap-1 transition-all z-30 ${
+                            introActive
+                              ? `top-1/2 -translate-y-1/2 rounded-md border h-5 ${
+                                  showIntroClear ? 'px-1.5' : 'px-0.5 justify-center'
+                                } ${
+                                  introSelected
+                                    ? 'bg-[#4F6EF7] border-white text-white shadow-md'
+                                    : 'bg-[#4F6EF7]/90 border-[#3B5BDB] text-white shadow-sm'
+                                }`
+                              : `top-1 bottom-1 w-2.5 justify-center ${
+                                  introSelected ? 'opacity-100' : 'opacity-0 hover:opacity-100'
+                                }`
+                          }`}
+                        >
                     <button
                       type="button"
                       data-seg-control="true"
@@ -1104,16 +1184,26 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                         }
                         onSelectTransition({ clipId: firstSpan.clip.id, edge: 'in' });
                       }}
-                      className="flex items-center gap-1 h-full cursor-pointer min-w-0 flex-1 overflow-hidden"
+                      className={
+                        introActive
+                          ? `flex items-center gap-1 h-full cursor-pointer min-w-0 flex-1 overflow-hidden ${
+                              showIntroLabel ? '' : 'justify-center'
+                            }`
+                          : `flex items-center justify-center w-4 h-4 shrink-0 rounded border cursor-pointer transition-colors ${
+                              introSelected
+                                ? 'bg-[#4F6EF7] border-white text-white shadow-md'
+                                : 'bg-[#F7F5F0]/95 hover:bg-[#4F6EF7] text-[#5F6570] hover:text-white border-[#C9C3B8] hover:border-[#4F6EF7] dark:bg-[#1D263B]/95 dark:text-[#CBD5E1] dark:border-[#384666] dark:hover:bg-[#4F6EF7] dark:hover:text-white'
+                            }`
+                      }
                     >
                       <Sparkles className="w-2.5 h-2.5 shrink-0 pointer-events-none" />
-                      {introActive && (
+                      {introActive && showIntroLabel && (
                         <span className="text-[9.5px] font-medium whitespace-nowrap truncate pointer-events-none">
                           {introName} · {introBounds.effectiveDuration.toFixed(1)}s
                         </span>
                       )}
                     </button>
-                    {introActive && onClearTransition && (
+                    {introActive && showIntroClear && onClearTransition && (
                       <button
                         type="button"
                         data-seg-control="true"
@@ -1152,6 +1242,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                       </div>
                     )}
                   </div>
+                      </>
+                    );
+                  })()}
 
                   {/* Cut Seam Transitions */}
                   {clipSpans.slice(1).map((span, sIdx) => {
@@ -1176,6 +1269,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                       selectedTransition?.clipId === span.clip.id &&
                       selectedTransition?.edge === 'in' &&
                       selectedTransition?.seamIndex === sIdx + 1;
+                    const seamPx = (seamWidthPct / 100) * trackWidthPx;
+                    const showSeamLabel = seamPx >= 76;
+                    const showSeamClear = seamPx >= 36;
 
                     return (
                       <React.Fragment key={`seam-${span.clip.id}`}>
@@ -1195,18 +1291,22 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                               ? {
                                   left: `${seamPct}%`,
                                   width: `${seamWidthPct}%`,
-                                  minWidth: '86px',
+                                  minWidth: '12px',
                                 }
                               : { left: `${seamPct}%` }
                           }
-                          className={`group absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-md border flex items-center justify-between gap-1 transition-colors z-30 ${
-                            seamActive ? 'h-5 px-1.5' : 'w-5 h-5 justify-center'
-                          } ${
-                            seamSelected
-                              ? 'bg-[#4F6EF7] border-white text-white shadow-md'
-                              : seamActive
-                              ? 'bg-[#4F6EF7]/90 border-[#3B5BDB] text-white shadow-sm'
-                              : 'bg-[#F7F5F0]/95 hover:bg-[#4F6EF7] text-[#5F6570] hover:text-white border-[#C9C3B8] hover:border-[#4F6EF7] dark:bg-[#1D263B]/95 dark:text-[#CBD5E1] dark:border-[#384666] dark:hover:bg-[#4F6EF7] dark:hover:text-white'
+                          className={`group/seam absolute -translate-x-1/2 flex items-center justify-between gap-1 transition-all z-30 ${
+                            seamActive
+                              ? `top-1/2 -translate-y-1/2 rounded-md border h-5 ${
+                                  showSeamClear ? 'px-1.5' : 'px-0.5 justify-center'
+                                } ${
+                                  seamSelected
+                                    ? 'bg-[#4F6EF7] border-white text-white shadow-md'
+                                    : 'bg-[#4F6EF7]/90 border-[#3B5BDB] text-white shadow-sm'
+                                }`
+                              : `top-1 bottom-1 w-2.5 justify-center ${
+                                  seamSelected ? 'opacity-100' : 'opacity-0 hover:opacity-100'
+                                }`
                           }`}
                         >
                           {seamActive && onUpdateTransition && (
@@ -1261,16 +1361,26 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                                 seamIndex: sIdx + 1,
                               });
                             }}
-                            className="flex items-center gap-1 h-full cursor-pointer min-w-0 flex-1 overflow-hidden"
+                            className={
+                              seamActive
+                                ? `flex items-center gap-1 h-full cursor-pointer min-w-0 flex-1 overflow-hidden ${
+                                    showSeamLabel ? '' : 'justify-center'
+                                  }`
+                                : `flex items-center justify-center w-4 h-4 shrink-0 rounded border cursor-pointer transition-colors ${
+                                    seamSelected
+                                      ? 'bg-[#4F6EF7] border-white text-white shadow-md'
+                                      : 'bg-[#F7F5F0]/95 hover:bg-[#4F6EF7] text-[#5F6570] hover:text-white border-[#C9C3B8] hover:border-[#4F6EF7] dark:bg-[#1D263B]/95 dark:text-[#CBD5E1] dark:border-[#384666] dark:hover:bg-[#4F6EF7] dark:hover:text-white'
+                                  }`
+                            }
                           >
                             <Sparkles className="w-2.5 h-2.5 shrink-0 pointer-events-none" />
-                            {seamActive && (
+                            {seamActive && showSeamLabel && (
                               <span className="text-[9.5px] font-medium whitespace-nowrap truncate pointer-events-none">
                                 {seamName} · {seamBounds.effectiveDuration.toFixed(1)}s
                               </span>
                             )}
                           </button>
-                          {seamActive && onClearTransition && (
+                          {seamActive && showSeamClear && onClearTransition && (
                             <button
                               type="button"
                               data-seg-control="true"
@@ -1318,32 +1428,42 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                   })}
 
                   {/* Video Closing Transition */}
-                  {outroActive && (
-                    <div
-                      style={{
-                        right: '0%',
-                        width: `${Math.max(0.35, outroWidthPct)}%`,
-                      }}
-                      className="absolute top-1 bottom-1 rounded-r-md bg-[#4F6EF7]/30 border-l-2 border-[#60A5FA]/80 pointer-events-none z-20"
-                    />
-                  )}
-                  <div
-                    data-seg-control="true"
-                    style={
-                      outroActive
-                        ? { right: '0%', width: `${outroWidthPct}%`, minWidth: '82px' }
-                        : { right: '0.25%' }
-                    }
-                    className={`group absolute top-1/2 -translate-y-1/2 rounded-md border flex items-center justify-between gap-1 transition-colors z-30 ${
-                      outroActive ? 'h-5 px-1.5' : 'w-5 h-5 justify-center'
-                    } ${
-                      outroSelected
-                        ? 'bg-[#4F6EF7] border-white text-white shadow-md'
-                        : outroActive
-                        ? 'bg-[#4F6EF7]/90 border-[#3B5BDB] text-white shadow-sm'
-                        : 'bg-[#F7F5F0]/95 hover:bg-[#4F6EF7] text-[#5F6570] hover:text-white border-[#C9C3B8] hover:border-[#4F6EF7] dark:bg-[#1D263B]/95 dark:text-[#CBD5E1] dark:border-[#384666] dark:hover:bg-[#4F6EF7] dark:hover:text-white'
-                    }`}
-                  >
+                  {(() => {
+                    const outroPx = (outroWidthPct / 100) * trackWidthPx;
+                    const showOutroLabel = outroPx >= 76;
+                    const showOutroClear = outroPx >= 36;
+                    return (
+                      <>
+                        {outroActive && (
+                          <div
+                            style={{
+                              right: '0%',
+                              width: `${Math.max(0.35, outroWidthPct)}%`,
+                            }}
+                            className="absolute top-1 bottom-1 rounded-r-md bg-[#4F6EF7]/30 border-l-2 border-[#60A5FA]/80 pointer-events-none z-20"
+                          />
+                        )}
+                        <div
+                          data-seg-control="true"
+                          style={
+                            outroActive
+                              ? { right: '0%', width: `${outroWidthPct}%`, minWidth: '12px' }
+                              : { right: '0%' }
+                          }
+                          className={`group/seam absolute flex items-center justify-between gap-1 transition-all z-30 ${
+                            outroActive
+                              ? `top-1/2 -translate-y-1/2 rounded-md border h-5 ${
+                                  showOutroClear ? 'px-1.5' : 'px-0.5 justify-center'
+                                } ${
+                                  outroSelected
+                                    ? 'bg-[#4F6EF7] border-white text-white shadow-md'
+                                    : 'bg-[#4F6EF7]/90 border-[#3B5BDB] text-white shadow-sm'
+                                }`
+                              : `top-1 bottom-1 w-2.5 justify-center ${
+                                  outroSelected ? 'opacity-100' : 'opacity-0 hover:opacity-100'
+                                }`
+                          }`}
+                        >
                     {outroActive && onUpdateTransition && (
                       <div
                         data-seg-control="true"
@@ -1388,16 +1508,26 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                         }
                         onSelectTransition({ clipId: lastSpan.clip.id, edge: 'out' });
                       }}
-                      className="flex items-center gap-1 h-full cursor-pointer min-w-0 flex-1 overflow-hidden"
+                      className={
+                        outroActive
+                          ? `flex items-center gap-1 h-full cursor-pointer min-w-0 flex-1 overflow-hidden ${
+                              showOutroLabel ? '' : 'justify-center'
+                            }`
+                          : `flex items-center justify-center w-4 h-4 shrink-0 rounded border cursor-pointer transition-colors ${
+                              outroSelected
+                                ? 'bg-[#4F6EF7] border-white text-white shadow-md'
+                                : 'bg-[#F7F5F0]/95 hover:bg-[#4F6EF7] text-[#5F6570] hover:text-white border-[#C9C3B8] hover:border-[#4F6EF7] dark:bg-[#1D263B]/95 dark:text-[#CBD5E1] dark:border-[#384666] dark:hover:bg-[#4F6EF7] dark:hover:text-white'
+                            }`
+                      }
                     >
                       <Sparkles className="w-2.5 h-2.5 shrink-0 pointer-events-none" />
-                      {outroActive && (
+                      {outroActive && showOutroLabel && (
                         <span className="text-[9.5px] font-medium whitespace-nowrap truncate pointer-events-none">
                           {outroName} · {outroBounds.effectiveDuration.toFixed(1)}s
                         </span>
                       )}
                     </button>
-                    {outroActive && onClearTransition && (
+                    {outroActive && showOutroClear && onClearTransition && (
                       <button
                         type="button"
                         data-seg-control="true"
@@ -1414,6 +1544,9 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                       </button>
                     )}
                   </div>
+                      </>
+                    );
+                  })()}
                 </>
               );
             })()}

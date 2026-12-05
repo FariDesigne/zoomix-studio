@@ -615,7 +615,7 @@ export function mapNormalizedVideoPointToCanvas(
   };
 }
 
-function computeTimedFade(
+export function computeTimedFade(
   startTime: number,
   endTime: number,
   transitionDuration: number | undefined,
@@ -803,6 +803,84 @@ export function computeZoomTransitionAtTime(
   return NEUTRAL_TRANSITION;
 }
 
+let textMeasureScratchCtx: CanvasRenderingContext2D | null | undefined;
+
+function getTextMeasureScratchCtx(): CanvasRenderingContext2D | null {
+  if (textMeasureScratchCtx !== undefined) return textMeasureScratchCtx;
+  if (typeof document === 'undefined') {
+    textMeasureScratchCtx = null;
+    return null;
+  }
+  const c = document.createElement('canvas');
+  c.width = 1;
+  c.height = 1;
+  textMeasureScratchCtx = c.getContext('2d');
+  return textMeasureScratchCtx;
+}
+
+export interface FloatingTextCalloutMetrics {
+  cx: number;
+  cy: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fontSize: number;
+  padX: number;
+  padY: number;
+  lineH: number;
+  radius: number;
+  lines: string[];
+}
+
+export function computeFloatingTextCalloutMetrics(
+  callout: CalloutLayer,
+  canvasWidth: number,
+  canvasHeight: number,
+  scaleToRef: number,
+  explicitCtx?: CanvasRenderingContext2D | null
+): FloatingTextCalloutMetrics {
+  const cx = callout.x * canvasWidth;
+  const cy = callout.y * canvasHeight;
+  const text = (callout.text || 'النص').trim();
+  const lines = text.split(/\r?\n/);
+  const fontSize = Math.max(12, (callout.fontSize ?? 28) * scaleToRef);
+  const measureCtx = explicitCtx || getTextMeasureScratchCtx();
+
+  let maxLineW = 24;
+  if (measureCtx) {
+    measureCtx.save();
+    measureCtx.font = `700 ${fontSize}px "Tajawal", "Inter", system-ui, sans-serif`;
+    maxLineW = Math.max(24, ...lines.map((line) => measureCtx.measureText(line).width));
+    measureCtx.restore();
+  } else {
+    const maxChars = Math.max(1, ...lines.map((l) => l.length));
+    maxLineW = Math.max(24, maxChars * fontSize * 0.52);
+  }
+
+  const padX = fontSize * 0.72;
+  const padY = fontSize * 0.42;
+  const lineH = fontSize * 1.28;
+  const w = maxLineW + padX * 2;
+  const h = lines.length * lineH + padY * 2;
+  const radius = Math.min(w / 2, h / 2, Math.max(0, (callout.borderRadius ?? 12) * scaleToRef));
+
+  return {
+    cx,
+    cy,
+    x: cx - w / 2,
+    y: cy - h / 2,
+    w,
+    h,
+    fontSize,
+    padX,
+    padY,
+    lineH,
+    radius,
+    lines,
+  };
+}
+
 export function computeCalloutBoundsInCard(
   callout: CalloutLayer,
   drawX: number,
@@ -834,21 +912,98 @@ export function computeCalloutBoundsInCard(
       h: Math.max(16, maxY - minY),
     };
   }
-  // 'text'
-  const fontSize = Math.max(12, (callout.fontSize ?? 28) * scaleToRef);
-  const text = (callout.text || 'Label').trim();
-  const lines = text.split(/\r?\n/);
-  const maxChars = Math.max(1, ...lines.map((l) => l.length));
-  const estW = Math.max(fontSize * 2.2, maxChars * fontSize * 0.56 + fontSize * 1.15);
-  const estH = lines.length * fontSize * 1.28 + fontSize * 0.65;
+  const m = computeFloatingTextCalloutMetrics(callout, drawW, drawH, scaleToRef);
   return {
     cx,
     cy,
-    x: cx - estW / 2,
-    y: cy - estH / 2,
-    w: estW,
-    h: estH,
+    x: cx - m.w / 2,
+    y: cy - m.h / 2,
+    w: m.w,
+    h: m.h,
   };
+}
+
+function drawFloatingTextCalloutsOnCanvas(opts: {
+  ctx: CanvasRenderingContext2D;
+  canvasWidth: number;
+  canvasHeight: number;
+  currentTime: number;
+  scaleToRef: number;
+  calloutLayers?: CalloutLayer[];
+}) {
+  const { ctx, canvasWidth, canvasHeight, currentTime, scaleToRef, calloutLayers } = opts;
+  if (!calloutLayers || calloutLayers.length === 0) return;
+
+  for (const callout of calloutLayers) {
+    if (callout.kind !== 'text') continue;
+    const fade = computeTimedFade(
+      callout.startTime,
+      callout.endTime,
+      callout.transitionDuration,
+      currentTime
+    );
+    if (fade <= 0.01) continue;
+
+    const animScale = 0.92 + 0.08 * fade;
+    const m = computeFloatingTextCalloutMetrics(
+      callout,
+      canvasWidth,
+      canvasHeight,
+      scaleToRef,
+      ctx
+    );
+    const bgAlpha = Math.max(0, Math.min(1, callout.bgOpacity ?? 0.88));
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.translate(m.cx, m.cy);
+    ctx.scale(animScale, animScale);
+    ctx.translate(-m.cx, -m.cy);
+
+    if (bgAlpha > 0.01) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+      ctx.shadowBlur = Math.max(3, 14 * scaleToRef);
+      ctx.shadowOffsetY = Math.max(1, 4 * scaleToRef);
+      drawRoundedRectPath(ctx, m.x, m.y, m.w, m.h, m.radius);
+      ctx.fillStyle = callout.bgColor || '#111827';
+      ctx.globalAlpha = fade * bgAlpha;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      drawRoundedRectPath(
+        ctx,
+        m.x + 0.5,
+        m.y + 0.5,
+        Math.max(1, m.w - 1),
+        Math.max(1, m.h - 1),
+        m.radius
+      );
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = Math.max(1, scaleToRef);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    if (bgAlpha <= 0.05) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+      ctx.shadowBlur = Math.max(2, 8 * scaleToRef);
+      ctx.shadowOffsetY = Math.max(1, 2 * scaleToRef);
+    }
+    ctx.font = `700 ${m.fontSize}px "Tajawal", "Inter", system-ui, sans-serif`;
+    ctx.fillStyle = callout.color || '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const firstLineY = m.y + m.padY + m.lineH * 0.5;
+    m.lines.forEach((line, idx) => {
+      ctx.fillText(line, m.cx, firstLineY + idx * m.lineH + m.fontSize * 0.04);
+    });
+    ctx.restore();
+
+    ctx.restore();
+  }
 }
 
 function drawCalloutLayersOnCanvas(opts: {
@@ -862,6 +1017,7 @@ function drawCalloutLayersOnCanvas(opts: {
   if (!calloutLayers || calloutLayers.length === 0) return;
 
   for (const callout of calloutLayers) {
+    if (callout.kind === 'text') continue;
     const fade = computeTimedFade(
       callout.startTime,
       callout.endTime,
@@ -1791,6 +1947,14 @@ export function renderStudioFrame(params: RenderFrameParams): void {
       ctx.restore();
 
       if (rendered) {
+        drawFloatingTextCalloutsOnCanvas({
+          ctx,
+          canvasWidth,
+          canvasHeight,
+          currentTime,
+          scaleToRef,
+          calloutLayers,
+        });
         drawMediaOverlaysOnCanvas({
           ctx,
           canvasWidth,
@@ -1935,6 +2099,15 @@ export function renderStudioFrame(params: RenderFrameParams): void {
       });
     }
   }
+
+  drawFloatingTextCalloutsOnCanvas({
+    ctx,
+    canvasWidth,
+    canvasHeight,
+    currentTime,
+    scaleToRef,
+    calloutLayers,
+  });
 
   drawMediaOverlaysOnCanvas({
     ctx,

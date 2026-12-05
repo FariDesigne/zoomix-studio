@@ -462,7 +462,7 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                               setQuality(item.id);
                             }
                           }}
-                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                             !isLocked && quality === item.id
                               ? item.id === 'excellent'
                                 ? 'bg-[#4F6EF7] text-white font-semibold'
@@ -721,6 +721,8 @@ export const SourceHub: React.FC<SourceHubProps> = ({
           t={t}
           sources={captureSources}
           isLoading={isLoadingSources}
+          includeSystemAudio={includeSystemAudio}
+          onToggleIncludeSystemAudio={setIncludeSystemAudio}
           includeWindowPopups={includeWindowPopups}
           onToggleIncludeWindowPopups={setIncludeWindowPopups}
           onRefresh={loadDesktopSources}

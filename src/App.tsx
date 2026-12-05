@@ -179,7 +179,7 @@ export default function App() {
     'clip' | 'zoom' | 'overlay' | 'media' | 'callout' | 'transition' | null
   >(null);
   const [activeTab, setActiveTab] = useState<InspectorTab>('zoom');
-  const [isPickingFocus, setIsPickingFocus] = useState(false);
+  const [defaultFollowCursor, setDefaultFollowCursor] = useState<boolean>(true);
   const [showDesktopCamPermModal, setShowDesktopCamPermModal] = useState(false);
   const desktopCamPermResolverRef = useRef<((allowed: boolean) => void) | null>(null);
 
@@ -888,7 +888,6 @@ export default function App() {
       setPastHistory([]);
       setFutureHistory([]);
       setShowSourceModal(false);
-      setIsPickingFocus(false);
     },
     [enqueueProjectSave]
   );
@@ -1012,7 +1011,6 @@ export default function App() {
         setPastHistory([]);
         setFutureHistory([]);
         setShowSourceModal(false);
-        setIsPickingFocus(false);
       } catch {
         pushNotice('error', t.projectLoadError);
       }
@@ -1473,8 +1471,16 @@ export default function App() {
 
     if (isMuted || isScrubbingRef.current) return;
 
+    const originalAudioAudible =
+      Boolean(source?.hasAudio) &&
+      !isMuted &&
+      !(audioConfig.bgmUrl && audioConfig.bgmReplaceOriginal) &&
+      audioConfig.sourceVolume > 0.01;
+    const shouldSynthesizePreviewClick =
+      cursor.clickSound && !(source?.clickSoundBakedIn && originalAudioAudible);
+
     if (
-      cursor.clickSound &&
+      shouldSynthesizePreviewClick &&
       source?.cursorTrack?.length &&
       currentSourceTime > prevSourceT &&
       currentSourceTime - prevSourceT < 0.35
@@ -1523,6 +1529,9 @@ export default function App() {
     isMuted,
     playbackRate,
     cursor.clickSound,
+    audioConfig.bgmUrl,
+    audioConfig.bgmReplaceOriginal,
+    audioConfig.sourceVolume,
     source,
     zoomSegments,
   ]);
@@ -1648,7 +1657,6 @@ export default function App() {
     setSelectedCalloutId(null);
     setSelectedMediaOverlayId(null);
     setSelectedTransition(null);
-    setIsPickingFocus(false);
     setKeyboardTarget(null);
   }, []);
 
@@ -1672,6 +1680,7 @@ export default function App() {
       focusY: 0.5,
       transitionDuration: 0.5,
       easing: 'cubic',
+      followCursor: defaultFollowCursor,
     };
 
     setZoomSegments((prev) => [...prev, newSeg]);
@@ -1679,7 +1688,7 @@ export default function App() {
     setSelectedOverlayId(null);
     setKeyboardTarget('zoom');
     setActiveTab('zoom');
-  }, [source, currentTime, editedDuration, recordUndoCheckpoint]);
+  }, [source, currentTime, editedDuration, defaultFollowCursor, recordUndoCheckpoint]);
 
   const handleUpdateSegment = useCallback(
     (id: string, patch: Partial<ZoomSegment>) => {
@@ -1697,7 +1706,6 @@ export default function App() {
       setZoomSegments((prev) => prev.filter((s) => s.id !== id));
       if (selectedSegmentId === id) {
         setSelectedSegmentId(null);
-        setIsPickingFocus(false);
         setKeyboardTarget((curr) => (curr === 'zoom' ? null : curr));
       }
     },
@@ -1798,7 +1806,6 @@ export default function App() {
     setSelectedOverlayId(newOverlay.id);
     setSelectedSegmentId(null);
     setKeyboardTarget('overlay');
-    setIsPickingFocus(false);
     setActiveTab('effects');
   }, [source, currentTime, editedDuration, recordUndoCheckpoint]);
 
@@ -1833,7 +1840,6 @@ export default function App() {
     setSelectedOverlayId(newOverlay.id);
     setSelectedSegmentId(null);
     setKeyboardTarget('overlay');
-    setIsPickingFocus(false);
     setActiveTab('effects');
   }, [source, currentTime, editedDuration, recordUndoCheckpoint]);
 
@@ -1908,12 +1914,12 @@ export default function App() {
               y: 0.24,
               width: 0.28,
               height: 0.1,
-              text: lang === 'ar' ? 'نقطة مهمة هنا' : 'Key Step Here',
+              text: lang === 'ar' ? 'النص' : 'Text',
               fontSize: 34,
               color: '#FFFFFF',
               bgColor: '#4F6EF7',
               bgOpacity: 0.92,
-              borderRadius: 16,
+              borderRadius: 60,
             }
           : kind === 'arrow'
           ? {
@@ -1962,7 +1968,6 @@ export default function App() {
       setSelectedMediaOverlayId(null);
       setSelectedTransition(null);
       setKeyboardTarget('callout');
-      setIsPickingFocus(false);
       setActiveTab('effects');
     },
     [source, currentTime, editedDuration, lang, recordUndoCheckpoint]
@@ -2128,26 +2133,14 @@ export default function App() {
       }
     }
 
-    const targetClip = clipSegments.find((c) => c.id === best.slot.clipId);
-    const existingCfg =
-      best.slot.edge === 'out' ? targetClip?.transitionOut : targetClip?.transitionIn;
-
-    if (!existingCfg || existingCfg.type === 'none') {
-      handleUpdateClipTransition(best.slot.clipId, best.slot.edge, {
-        type: best.slot.edge === 'out' ? 'zoom-out-reveal' : 'zoom-in-punch',
-        duration: existingCfg?.duration || 0.55,
-      });
-    }
-
     setSelectedTransition(best.slot);
     setSelectedSegmentId(null);
     setSelectedOverlayId(null);
     setSelectedCalloutId(null);
     setSelectedMediaOverlayId(null);
     setKeyboardTarget('transition');
-    setIsPickingFocus(false);
     setActiveTab('effects');
-  }, [source, clipSegments, editedDuration, currentTime, handleUpdateClipTransition]);
+  }, [source, clipSegments, editedDuration, currentTime]);
 
   const ensureDesktopCameraPermission = useCallback(async (): Promise<boolean> => {
     if (!isTauriRuntime()) return true;
@@ -2382,7 +2375,6 @@ export default function App() {
       setSelectedSegmentId(null);
       setSelectedOverlayId(null);
       setKeyboardTarget('media');
-      setIsPickingFocus(false);
       setActiveTab('overlay');
     },
     [source, mediaOverlays, clipSegments, currentTime, recordUndoCheckpoint]
@@ -2415,7 +2407,6 @@ export default function App() {
       setSelectedSegmentId(null);
       setSelectedOverlayId(null);
       setKeyboardTarget('media');
-      setIsPickingFocus(false);
       setActiveTab('overlay');
     },
     [source, mediaOverlays, clipSegments, recordUndoCheckpoint]
@@ -2442,6 +2433,8 @@ export default function App() {
       newLastId !== prevLastId
     ) {
       setSelectedTransition({ clipId: newLastId, edge: 'out' });
+    } else if (selectedTransition?.seamIndex !== undefined) {
+      setSelectedTransition(null);
     }
     setKeyboardTarget('clip');
   }, [source, clipSegments, currentTime, recordUndoCheckpoint, selectedTransition]);
@@ -2636,15 +2629,6 @@ export default function App() {
       }
 
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') && isPickingFocus) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (target?.tagName === 'BUTTON') {
-          target.blur();
-        }
-        setIsPickingFocus(false);
-        return;
-      }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -2683,7 +2667,6 @@ export default function App() {
     showSaveModal,
     showShortcutsModal,
     showDesktopCamPermModal,
-    isPickingFocus,
     keyboardTarget,
     shortcuts,
     editedDuration,
@@ -2858,7 +2841,6 @@ export default function App() {
               mediaOverlayDrawables={mediaOverlayMgr.drawables}
               hasLiveMediaOverlay={mediaOverlayMgr.hasLiveMediaOverlay}
               mediaVersion={mediaOverlayMgr.mediaVersion}
-              isPickingFocus={isPickingFocus}
               videoFrameVersion={videoFrameVersion}
               videoRef={videoRef}
               fullscreenToggleRef={fullscreenToggleRef}
@@ -2868,9 +2850,6 @@ export default function App() {
               onScrubEnd={handleScrubEnd}
               onChangePlaybackRate={setPlaybackRate}
               onToggleMute={() => setIsMuted((m) => !m)}
-              onTogglePickFocus={() => {
-                setIsPickingFocus((p) => !p);
-              }}
               onPickFocusCoordinates={(x, y) => {
                 if (selectedSegment) {
                   handleUpdateSegment(selectedSegment.id, {
@@ -2888,7 +2867,6 @@ export default function App() {
                   setSelectedMediaOverlayId(null);
                   setSelectedTransition(null);
                   setKeyboardTarget('overlay');
-                  setIsPickingFocus(false);
                   setActiveTab('effects');
                 }
               }}
@@ -2902,7 +2880,6 @@ export default function App() {
                   setSelectedMediaOverlayId(null);
                   setSelectedTransition(null);
                   setKeyboardTarget('callout');
-                  setIsPickingFocus(false);
                   setActiveTab('effects');
                 }
               }}
@@ -2916,7 +2893,6 @@ export default function App() {
                   setSelectedCalloutId(null);
                   setSelectedTransition(null);
                   setKeyboardTarget('media');
-                  setIsPickingFocus(false);
                   setActiveTab('overlay');
                 }
               }}
@@ -2966,7 +2942,6 @@ export default function App() {
                   setSelectedCalloutId(null);
                   setSelectedMediaOverlayId(null);
                   setKeyboardTarget('transition');
-                  setIsPickingFocus(false);
                   setActiveTab('effects');
                 }
               }}
@@ -3010,7 +2985,6 @@ export default function App() {
                   setSelectedMediaOverlayId(null);
                   setSelectedTransition(null);
                   setKeyboardTarget('overlay');
-                  setIsPickingFocus(false);
                   setActiveTab('effects');
                 }
               }}
@@ -3026,7 +3000,6 @@ export default function App() {
                   setSelectedMediaOverlayId(null);
                   setSelectedTransition(null);
                   setKeyboardTarget('callout');
-                  setIsPickingFocus(false);
                   setActiveTab('effects');
                 }
               }}
@@ -3041,7 +3014,6 @@ export default function App() {
                   setSelectedCalloutId(null);
                   setSelectedTransition(null);
                   setKeyboardTarget('media');
-                  setIsPickingFocus(false);
                   setActiveTab('overlay');
                 }
               }}
@@ -3050,6 +3022,8 @@ export default function App() {
               onDuplicateMediaOverlay={handleDuplicateMediaOverlay}
               onDeleteMediaOverlay={handleDeleteMediaOverlay}
               onOpenMediaOverlaysTab={() => setActiveTab('overlay')}
+              defaultFollowCursor={defaultFollowCursor}
+              onToggleDefaultFollowCursor={() => setDefaultFollowCursor((v) => !v)}
             />
           </div>
 
@@ -3070,10 +3044,6 @@ export default function App() {
             onUpdateTransition={handleUpdateClipTransition}
             selectedSegment={selectedSegment}
             zoomSegmentsCount={zoomSegments.length}
-            isPickingFocus={isPickingFocus}
-            onTogglePickFocus={() => {
-              setIsPickingFocus((p) => !p);
-            }}
             onSeek={handleSeek}
             onUpdateSegment={handleUpdateSegment}
             onDuplicateSegment={handleDuplicateSegment}
@@ -3139,7 +3109,6 @@ export default function App() {
                 setSelectedCalloutId(null);
                 setSelectedTransition(null);
                 setKeyboardTarget('media');
-                setIsPickingFocus(false);
               }
             }}
             onAddWebcamOverlay={handleAddWebcamOverlay}

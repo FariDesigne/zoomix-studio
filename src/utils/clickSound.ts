@@ -29,15 +29,16 @@ export function warmUpClickSoundAudio(): void {
  * Can play through the default speakers or route into an export MediaStreamAudioDestinationNode.
  */
 export function playClickSoundEffect(
-  externalCtx?: AudioContext | null,
-  externalDest?: AudioNode | null
+  externalCtx?: BaseAudioContext | null,
+  externalDest?: AudioNode | null,
+  atTime?: number
 ): void {
   try {
     const ctx = externalCtx || getSharedAudioContext();
     if (!ctx) return;
 
     const target = externalDest || ctx.destination;
-    const now = ctx.currentTime;
+    const now = typeof atTime === 'number' && Number.isFinite(atTime) ? Math.max(0, atTime) : ctx.currentTime;
 
     // 1. Short crisp transient pop
     const osc = ctx.createOscillator();

@@ -54,12 +54,12 @@ export interface CalloutLayer {
   targetX?: number; // normalized 0..1 arrow tip X
   targetY?: number; // normalized 0..1 arrow tip Y
   text?: string;
-  fontSize?: number; // 18..64 px in 1080p ref space
+  fontSize?: number; // 14..180 px in 1080p ref space
   color: string;
   bgColor?: string;
   bgOpacity?: number; // 0..1
   strokeWidth?: number; // 2..14 px in 1080p ref space
-  borderRadius?: number; // 0..32 px
+  borderRadius?: number; // 0..220 px (clamped to half-height for pill shape)
 }
 
 export interface AudioConfig {
@@ -263,6 +263,7 @@ export interface VideoSource {
   cursorTrack?: CursorPoint[];
   capturedQuality?: RecordingQuality;
   capturedFps?: 30 | 60 | 120;
+  clickSoundBakedIn?: boolean;
 }
 
 export interface DesktopCaptureSource {
@@ -270,6 +271,8 @@ export interface DesktopCaptureSource {
   name: string;
   displayId: string;
   isScreen: boolean;
+  width?: number;
+  height?: number;
   thumbnailDataUrl: string;
   appIconDataUrl: string | null;
 }
@@ -280,12 +283,15 @@ export interface StudioNotification {
   message: string;
 }
 
+export type ExportResolutionTier = '720p' | '1080p' | 'source' | '4k';
+
 export interface ExportCodecOption {
   id: string;
   label: string;
   mimeType: string;
   extension: 'webm' | 'mp4';
   supported: boolean;
+  codecString?: string;
 }
 
 export interface SavedProjectSummary {
@@ -305,6 +311,7 @@ export interface SavedProjectSummary {
     cursorTrack?: CursorPoint[];
     capturedQuality?: RecordingQuality;
     capturedFps?: 30 | 60 | 120;
+    clickSoundBakedIn?: boolean;
   };
   frame: FrameConfig;
   background: BackgroundConfig;
