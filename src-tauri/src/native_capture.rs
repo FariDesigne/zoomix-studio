@@ -161,6 +161,7 @@ impl NativeCaptureState {
             let mut g = self.handles.lock().unwrap_or_else(|e| e.into_inner());
             g.take()
         };
+        #[allow(unused_mut)]
         if let Some(mut h) = taken {
             h.stop_flag.store(true, Ordering::SeqCst);
             #[cfg(windows)]
@@ -308,29 +309,35 @@ fn start_system_audio_loopback(
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
 
+    fn push_audio_samples(
+        dst: &Arc<Mutex<AudioSlot>>,
+        paused: &AtomicBool,
+        max_samples: usize,
+        chunk: &[f32],
+    ) {
+        if paused.load(Ordering::Relaxed) || chunk.is_empty() {
+            return;
+        }
+        let mut g = dst.lock().unwrap_or_else(|e| e.into_inner());
+        if g.samples.len() + chunk.len() > max_samples {
+            let overflow = (g.samples.len() + chunk.len()) - max_samples;
+            let drain_n = overflow.min(g.samples.len());
+            g.samples.drain(..drain_n);
+        }
+        g.samples.extend_from_slice(chunk);
+    }
+
     std::thread::spawn(move || {
         let max_samples = (sample_rate as usize) * (channels as usize) * 2;
-        let push_samples = |dst: &Arc<Mutex<AudioSlot>>, chunk: &[f32]| {
-            if paused.load(Ordering::Relaxed) || chunk.is_empty() {
-                return;
-            }
-            let mut g = dst.lock().unwrap_or_else(|e| e.into_inner());
-            if g.samples.len() + chunk.len() > max_samples {
-                let overflow = (g.samples.len() + chunk.len()) - max_samples;
-                let drain_n = overflow.min(g.samples.len());
-                g.samples.drain(..drain_n);
-            }
-            g.samples.extend_from_slice(chunk);
-        };
-
         let err_fn = |_err: cpal::StreamError| {};
         let audio_slot_cb = audio_slot.clone();
+        let paused_cb = paused.clone();
 
         let stream_res = match sample_format {
             cpal::SampleFormat::F32 => output_dev.build_input_stream(
                 &stream_cfg,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    push_samples(&audio_slot_cb, data);
+                    push_audio_samples(&audio_slot_cb, &paused_cb, max_samples, data);
                 },
                 err_fn,
                 None,
@@ -339,7 +346,7 @@ fn start_system_audio_loopback(
                 &stream_cfg,
                 move |data: &[i16], _: &cpal::InputCallbackInfo| {
                     let converted: Vec<f32> = data.iter().map(|&s| (s as f32) / 32768.0).collect();
-                    push_samples(&audio_slot_cb, &converted);
+                    push_audio_samples(&audio_slot_cb, &paused_cb, max_samples, &converted);
                 },
                 err_fn,
                 None,
@@ -349,7 +356,7 @@ fn start_system_audio_loopback(
                 move |data: &[u16], _: &cpal::InputCallbackInfo| {
                     let converted: Vec<f32> =
                         data.iter().map(|&s| ((s as f32) - 32768.0) / 32768.0).collect();
-                    push_samples(&audio_slot_cb, &converted);
+                    push_audio_samples(&audio_slot_cb, &paused_cb, max_samples, &converted);
                 },
                 err_fn,
                 None,
@@ -1070,7 +1077,7 @@ mod win_impl {
                     .or_else(|| Monitor::primary().ok())
                     .ok_or_else(|| "Unable to locate monitor for window".to_string())?;
                 let mon_raw = mon.as_raw_hmonitor();
-                let (mon_rc, _) = get_monitor_rect(mon_raw as HMONITOR).unwrap_or(win_rc);
+                let (mon_rc, _) = get_monitor_rect(mon_raw as HMONITOR).unwrap_or((win_rc, false));
 
                 let make_flags = || WinCaptureFlags {
                     frame_slot: state.frame_slot.clone(),
