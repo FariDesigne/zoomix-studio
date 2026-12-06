@@ -67,8 +67,8 @@ export function buildDisplayCaptureConstraints(
     constraints.width = { ideal: Math.min(bounds.physicalWidth, capW), max: capW };
     constraints.height = { ideal: Math.min(bounds.physicalHeight, capH), max: capH };
   } else {
-    const capW = isPortraitScreen ? 720 : 1280;
-    const capH = isPortraitScreen ? 1280 : 720;
+    const capW = isPortraitScreen ? 900 : 1600;
+    const capH = isPortraitScreen ? 1600 : 900;
     constraints.width = { ideal: Math.min(bounds.physicalWidth, capW), max: capW };
     constraints.height = { ideal: Math.min(bounds.physicalHeight, capH), max: capH };
   }
@@ -151,7 +151,7 @@ export function computeTargetBitrate(params: {
   const areaFactor = Math.pow(pixels / ref1080p, 0.78);
   const fpsFactor = params.fps >= 120 ? 2.1 : params.fps >= 60 ? 1.48 : 1.0;
   const qualityFactor =
-    params.quality === 'excellent' ? 2.15 : params.quality === 'good' ? 1.3 : 0.72;
+    params.quality === 'excellent' ? 2.15 : params.quality === 'good' ? 1.4 : 1.22;
   const codecFactor =
     params.codecKind === 'hevc'
       ? 0.74
@@ -163,7 +163,7 @@ export function computeTargetBitrate(params: {
 
   const base1080p30Bps = 14_000_000;
   const rawBps = base1080p30Bps * areaFactor * fpsFactor * qualityFactor * codecFactor;
-  const clamped = Math.max(4_000_000, Math.min(110_000_000, rawBps));
+  const clamped = Math.max(6_500_000, Math.min(110_000_000, rawBps));
   return Math.round(clamped / 100_000) * 100_000;
 }
 

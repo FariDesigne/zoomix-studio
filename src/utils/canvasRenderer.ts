@@ -1098,7 +1098,7 @@ function drawCalloutLayersOnCanvas(opts: {
     if (callout.kind === 'box') {
       const w = Math.max(12, callout.width * layout.drawW);
       const h = Math.max(12, callout.height * layout.drawH);
-      const radius = Math.min(w * 0.45, h * 0.45, Math.max(0, (callout.borderRadius ?? 12) * scaleToRef));
+      const radius = Math.min(w / 2, h / 2, Math.max(0, (callout.borderRadius ?? 12) * scaleToRef));
       const strokeW = Math.max(1.5, (callout.strokeWidth ?? 4) * scaleToRef);
       const bgAlpha = Math.max(0, Math.min(0.85, callout.bgOpacity ?? 0.14));
 
@@ -1123,7 +1123,7 @@ function drawCalloutLayersOnCanvas(opts: {
       ctx.shadowBlur = Math.max(2, 10 * scaleToRef);
       ctx.shadowOffsetY = Math.max(1, 3 * scaleToRef);
       drawRoundedRectPath(ctx, x, y, w, h, radius);
-      ctx.strokeStyle = callout.color || '#F59E0B';
+      ctx.strokeStyle = callout.color || '#EF4444';
       ctx.lineWidth = strokeW;
       ctx.stroke();
       ctx.restore();
@@ -1140,7 +1140,7 @@ function drawCalloutLayersOnCanvas(opts: {
         const pillY = Math.max(layout.videoY + 4, y - pillH - 6 * scaleToRef);
         ctx.save();
         drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, Math.min(pillH / 2, 8 * scaleToRef));
-        ctx.fillStyle = callout.color || '#F59E0B';
+        ctx.fillStyle = callout.color || '#EF4444';
         ctx.fill();
         ctx.fillStyle = '#0B0D12';
         ctx.textAlign = 'center';

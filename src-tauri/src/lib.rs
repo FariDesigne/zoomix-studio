@@ -2434,6 +2434,413 @@ fn get_desktop_platform() -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportDirState {
+    pub path: String,
+    pub is_custom: bool,
+}
+
+fn default_os_videos_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let p = std::path::PathBuf::from(profile);
+            let videos = p.join("Videos");
+            if videos.is_dir() {
+                return videos;
+            }
+            let downloads = p.join("Downloads");
+            if downloads.is_dir() {
+                return downloads;
+            }
+            return videos;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let h = std::path::PathBuf::from(home);
+            let movies = h.join("Movies");
+            if movies.is_dir() {
+                return movies;
+            }
+            let downloads = h.join("Downloads");
+            if downloads.is_dir() {
+                return downloads;
+            }
+            return movies;
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let h = std::path::PathBuf::from(home);
+            let videos = h.join("Videos");
+            if videos.is_dir() {
+                return videos;
+            }
+            let downloads = h.join("Downloads");
+            if downloads.is_dir() {
+                return downloads;
+            }
+            return h;
+        }
+    }
+    std::env::temp_dir()
+}
+
+fn read_persisted_export_dir() -> Option<String> {
+    let cfg_path = app_data_file_path("zoomix-export-dir.txt")?;
+    let raw = std::fs::read_to_string(&cfg_path).ok()?;
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if std::path::Path::new(&trimmed).is_dir() {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+fn write_persisted_export_dir(dir: &str) {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Some(cfg_path) = app_data_file_path("zoomix-export-dir.txt") {
+        if let Some(parent) = cfg_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(cfg_path, trimmed);
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn sanitize_export_filename(name: &str) -> String {
+    let base = name
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
+        .unwrap_or(name)
+        .trim();
+    let mut cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            _ => c,
+        })
+        .collect();
+    while cleaned.starts_with('.') {
+        cleaned.remove(0);
+    }
+    let cleaned = cleaned.trim().to_string();
+    if cleaned.is_empty() {
+        "zoomix-studio-export.mp4".to_string()
+    } else {
+        cleaned
+    }
+}
+
+#[tauri::command]
+fn get_export_dir_state() -> ExportDirState {
+    if let Some(saved) = read_persisted_export_dir() {
+        ExportDirState {
+            path: saved,
+            is_custom: true,
+        }
+    } else {
+        ExportDirState {
+            path: default_os_videos_dir().to_string_lossy().to_string(),
+            is_custom: false,
+        }
+    }
+}
+
+fn pick_export_folder_blocking(initial_dir: Option<String>) -> Option<String> {
+    let seed = initial_dir
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir())
+        .or_else(read_persisted_export_dir)
+        .unwrap_or_else(|| default_os_videos_dir().to_string_lossy().to_string());
+
+    #[cfg(windows)]
+    {
+        use base64::Engine as _;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps_script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object System.Windows.Forms.Form
+$f.TopMost = $true
+$f.ShowInTaskbar = $false
+$f.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+$f.Location = New-Object System.Drawing.Point(-32000, -32000)
+$f.Size = New-Object System.Drawing.Size(1, 1)
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.ShowNewFolderButton = $true
+$d.UseDescriptionForTitle = $true
+$d.Description = 'Zoomix Studio'
+$init = $env:ZOOMIX_INIT_DIR
+if ($init -and (Test-Path -LiteralPath $init -PathType Container)) { $d.SelectedPath = $init }
+if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK -and $d.SelectedPath) {
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.SelectedPath))
+}
+$f.Dispose()
+"#;
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-STA",
+                "-Command",
+                ps_script,
+            ])
+            .env("ZOOMIX_INIT_DIR", &seed)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let b64 = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if b64.is_empty() {
+            return None;
+        }
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(b64.as_bytes())
+            .ok()?;
+        let path = String::from_utf8(decoded).ok()?.trim().to_string();
+        if path.is_empty() {
+            None
+        } else {
+            Some(path)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let script = r#"
+set initDir to ""
+try
+  set initDir to system attribute "ZOOMIX_INIT_DIR"
+end try
+try
+  if initDir is not "" then
+    set chosenFolder to choose folder with prompt "Zoomix Studio" default location (POSIX file initDir)
+  else
+    set chosenFolder to choose folder with prompt "Zoomix Studio"
+  end if
+  return POSIX path of chosenFolder
+on error
+  return ""
+end try
+"#;
+        let output = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", script])
+            .env("ZOOMIX_INIT_DIR", &seed)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let mut path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        while path.len() > 1 && path.ends_with('/') {
+            path.pop();
+        }
+        if path.is_empty() {
+            None
+        } else {
+            Some(path)
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        if let Ok(output) = std::process::Command::new("zenity")
+            .args(["--file-selection", "--directory", "--filename", &format!("{}/", seed)])
+            .output()
+        {
+            if output.status.success() {
+                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !path.is_empty() {
+                    return Some(path);
+                }
+            }
+        }
+        None
+    }
+}
+
+#[tauri::command]
+async fn pick_export_folder(initial_dir: Option<String>) -> Option<String> {
+    let chosen = tauri::async_runtime::spawn_blocking(move || pick_export_folder_blocking(initial_dir))
+        .await
+        .ok()
+        .flatten();
+    if let Some(ref dir) = chosen {
+        write_persisted_export_dir(dir);
+    }
+    chosen
+}
+
+#[tauri::command]
+fn save_exported_file(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(data) => data.as_slice(),
+        _ => return Err("Expected raw binary payload".to_string()),
+    };
+
+    let raw_dir = request
+        .headers()
+        .get("x-export-dir")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode_utf8)
+        .unwrap_or_default();
+
+    let raw_filename = request
+        .headers()
+        .get("x-export-filename")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode_utf8)
+        .unwrap_or_else(|| "zoomix-studio-export.mp4".to_string());
+
+    let clean_filename = sanitize_export_filename(&raw_filename);
+    let trimmed_dir = raw_dir.trim();
+    let target_dir = if !trimmed_dir.is_empty() {
+        std::path::PathBuf::from(trimmed_dir)
+    } else if let Some(saved) = read_persisted_export_dir() {
+        std::path::PathBuf::from(saved)
+    } else {
+        default_os_videos_dir()
+    };
+
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create export folder: {}", e))?;
+
+    let mut target_path = target_dir.join(&clean_filename);
+    if target_path.exists() {
+        let stem = target_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("zoomix-studio-export")
+            .to_string();
+        let ext = target_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("mp4")
+            .to_string();
+        for idx in 1..1000u32 {
+            let candidate = target_dir.join(format!("{}-{}.{}", stem, idx, ext));
+            if !candidate.exists() {
+                target_path = candidate;
+                break;
+            }
+        }
+    }
+
+    std::fs::write(&target_path, bytes)
+        .map_err(|e| format!("Failed to write exported file: {}", e))?;
+
+    if !trimmed_dir.is_empty() {
+        write_persisted_export_dir(trimmed_dir);
+    }
+
+    Ok(target_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn reveal_exported_file(path: String) -> Result<bool, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let target = std::path::Path::new(trimmed);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if target.is_file() {
+            let safe_path = trimmed.replace('"', "");
+            std::process::Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{}\"", safe_path))
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+            return Ok(true);
+        }
+        let dir = if target.is_dir() {
+            target.to_path_buf()
+        } else if let Some(parent) = target.parent() {
+            parent.to_path_buf()
+        } else {
+            default_os_videos_dir()
+        };
+        std::process::Command::new("explorer.exe")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer folder: {}", e))?;
+        Ok(true)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if target.is_file() {
+            std::process::Command::new("/usr/bin/open")
+                .args(["-R", trimmed])
+                .spawn()
+                .map_err(|e| format!("Failed to reveal file in Finder: {}", e))?;
+            return Ok(true);
+        }
+        let dir = if target.is_dir() {
+            target.to_path_buf()
+        } else if let Some(parent) = target.parent() {
+            parent.to_path_buf()
+        } else {
+            default_os_videos_dir()
+        };
+        std::process::Command::new("/usr/bin/open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder folder: {}", e))?;
+        Ok(true)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let dir = if target.is_dir() {
+            target.to_path_buf()
+        } else if let Some(parent) = target.parent() {
+            parent.to_path_buf()
+        } else {
+            default_os_videos_dir()
+        };
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+        Ok(true)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(windows)]
@@ -2517,6 +2924,10 @@ pub fn run() {
             get_desktop_platform,
             get_hardware_id,
             set_app_language,
+            get_export_dir_state,
+            pick_export_folder,
+            save_exported_file,
+            reveal_exported_file,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" {

@@ -30,7 +30,7 @@ export function buildEditedClipSpans(clips: VideoClipSegment[]): EditedClipSpan[
   let cursor = 0;
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
-    const dur = Math.max(0.1, clip.sourceEnd - clip.sourceStart);
+    const dur = Math.max(0.02, clip.sourceEnd - clip.sourceStart);
     spans.push({
       clip,
       index: i,
@@ -146,7 +146,7 @@ export function getEditedDuration(
 ): number {
   if (!clips || clips.length === 0) return Math.max(0.5, fallbackDuration);
   const total = clips.reduce(
-    (sum, c) => sum + Math.max(0.1, c.sourceEnd - c.sourceStart),
+    (sum, c) => sum + Math.max(0.02, c.sourceEnd - c.sourceStart),
     0
   );
   return Math.max(0.5, Number(total.toFixed(3)));
@@ -225,7 +225,7 @@ export function splitClipAtEditedTime(
   editedTime: number
 ): VideoClipSegment[] | null {
   const spans = buildEditedClipSpans(clips);
-  const minPiece = 0.25;
+  const minPiece = 0.04;
 
   for (let i = 0; i < spans.length; i++) {
     const span = spans[i];
@@ -328,7 +328,7 @@ export function splitMediaOverlayAtTime(
   totalDuration: number
 ): [MediaOverlayLayer, MediaOverlayLayer] | null {
   const { startTime, endTime } = getMediaOverlayTimeBounds(layer, totalDuration);
-  const minPiece = 0.25;
+  const minPiece = 0.04;
   if (splitTime - startTime < minPiece || endTime - splitTime < minPiece) {
     return null;
   }
@@ -464,7 +464,7 @@ export function applyClipTrimAndShiftEffects(
   const targetIdx = spans.findIndex((s) => s.clip.id === clipId);
   if (targetIdx === -1) return null;
   const targetSpan = spans[targetIdx];
-  const minClipLen = 0.4;
+  const minClipLen = 0.1;
 
   let removedStart = 0;
   let removedEnd = 0;

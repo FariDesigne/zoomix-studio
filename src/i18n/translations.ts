@@ -372,6 +372,14 @@ export interface Translations {
   exportCodecUnsupportedTag: string;
   exportBrowserSupportWarning: string;
   exportAudioMissingWarning: string;
+  exportSaveFolderLabel: string;
+  exportSaveFolderAutoAsk: string;
+  exportSaveFolderDefaultHint: string;
+  chooseExportFolderBtn: string;
+  changeExportFolderBtn: string;
+  openFileLocationBtn: string;
+  downloadCopyBtn: string;
+  exportSavedPathLabel: string;
   startExportBtn: string;
   cancelExportBtn: string;
   exportingProgress: (pct: number) => string;
@@ -556,7 +564,7 @@ const ar: Translations = {
   calloutBoxTag: 'مربع تمييز',
   calloutTextLabel: 'النص المعروض',
   calloutFontSizeLabel: 'حجم الخط',
-  calloutTextColorLabel: 'لون العنصر / النص',
+  calloutTextColorLabel: 'لون العنصر',
   calloutBgColorLabel: 'لون الخلفية',
   calloutBgOpacityLabel: 'شفافية الخلفية',
   calloutStrokeWidthLabel: 'سماكة الخط',
@@ -800,11 +808,19 @@ const ar: Translations = {
   exportCodecUnsupportedTag: 'غير مدعوم على هذا الجهاز',
   exportBrowserSupportWarning: 'بعض صيغ MP4 غير مدعومة على هذا الجهاز؛ تم اختيار أفضل صيغة متاحة.',
   exportAudioMissingWarning: 'الفيديو بدون مسار صوتي؛ سيتم تصدير الصورة فقط.',
-  startExportBtn: 'بدء التصدير والتحميل',
+  exportSaveFolderLabel: 'مجلد حفظ الفيديو',
+  exportSaveFolderAutoAsk: 'سيُطلب منك تحديد مجلد الحفظ عند بدء التصدير وحفظه افتراضياً',
+  exportSaveFolderDefaultHint: 'يُستخدم هذا المسار تلقائياً في عمليات التصدير القادمة',
+  chooseExportFolderBtn: 'اختيار مجلد',
+  changeExportFolderBtn: 'تغيير المسار',
+  openFileLocationBtn: 'فتح موقع الملف',
+  downloadCopyBtn: 'حفظ نسخة إضافية',
+  exportSavedPathLabel: 'تم الحفظ في:',
+  startExportBtn: 'بدء التصدير',
   cancelExportBtn: 'إلغاء التصدير',
   exportingProgress: (pct) => `جاري تصيير الإطارات... ${pct}%`,
   exportTimeRemaining: (secs) => `الوقت المتبقي تقريباً: ${secs} ثانية`,
-  exportCompleteTitle: 'تم تصدير الفيديو وتحميله بنجاح',
+  exportCompleteTitle: 'تم تصدير الفيديو وحفظه بنجاح',
   downloadAgainBtn: 'تحميل الملف مرة أخرى',
   closeBtn: 'إغلاق',
   exportFailedError: 'تعذر إكمال التصدير بهذه الإعدادات. جرّب MP4 · H.264 أو خفّض الدقة.',
@@ -995,7 +1011,7 @@ const en: Translations = {
   calloutBoxTag: 'Highlight Box',
   calloutTextLabel: 'Label Text',
   calloutFontSizeLabel: 'Font Size',
-  calloutTextColorLabel: 'Accent / Text Color',
+  calloutTextColorLabel: 'Element Color',
   calloutBgColorLabel: 'Backdrop Color',
   calloutBgOpacityLabel: 'Backdrop Opacity',
   calloutStrokeWidthLabel: 'Stroke Width',
@@ -1239,11 +1255,19 @@ const en: Translations = {
   exportCodecUnsupportedTag: 'Unsupported on this device',
   exportBrowserSupportWarning: 'Selected MP4 encoder is unavailable on this hardware; switched to best supported option.',
   exportAudioMissingWarning: 'No audio track detected; exporting video only.',
-  startExportBtn: 'Start Export & Download',
+  exportSaveFolderLabel: 'Save Folder',
+  exportSaveFolderAutoAsk: 'You will pick a save folder on export and it becomes your default',
+  exportSaveFolderDefaultHint: 'Saved automatically as your default folder for future exports',
+  chooseExportFolderBtn: 'Choose Folder',
+  changeExportFolderBtn: 'Change',
+  openFileLocationBtn: 'Open File Location',
+  downloadCopyBtn: 'Save Copy',
+  exportSavedPathLabel: 'Saved to:',
+  startExportBtn: 'Start Export',
   cancelExportBtn: 'Cancel Export',
   exportingProgress: (pct) => `Rendering frames... ${pct}%`,
   exportTimeRemaining: (secs) => `Estimated remaining: ${secs}s`,
-  exportCompleteTitle: 'Video exported and downloaded',
+  exportCompleteTitle: 'Video exported and saved',
   downloadAgainBtn: 'Download Again',
   closeBtn: 'Close',
   exportFailedError: 'Export failed with current encoder settings. Try MP4 · H.264 or 1080p.',

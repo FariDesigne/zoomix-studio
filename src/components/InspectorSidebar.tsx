@@ -787,7 +787,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     {/* Zoom viewport preview box */}
                     {(() => {
                       const isAutoFollowing =
-                        cursorTrackCount > 0 && selectedSegment.followCursor !== false;
+                        cursorTrackCount > 0 && selectedSegment.followCursor === true;
                       const boxW = 100 / selectedSegment.scale;
                       const boxH = 100 / selectedSegment.scale;
                       const boxLeft = Math.max(0, Math.min(100 - boxW, selectedSegment.focusX * 100 - boxW / 2));
@@ -823,7 +823,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                         top: `${selectedSegment.focusY * 100}%`,
                       }}
                       className={`absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[#4F6EF7] border-2 border-white shadow-md pointer-events-none transition-opacity ${
-                        cursorTrackCount > 0 && selectedSegment.followCursor !== false
+                        cursorTrackCount > 0 && selectedSegment.followCursor === true
                           ? 'opacity-35'
                           : 'opacity-100'
                       }`}
@@ -1569,7 +1569,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <input
                       type="range"
                       min={0}
-                      max={selectedCallout.kind === 'text' ? 220 : 64}
+                      max={selectedCallout.kind === 'text' ? 220 : 360}
                       step={1}
                       dir="ltr"
                       value={selectedCallout.borderRadius ?? 14}

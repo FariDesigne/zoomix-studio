@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AudioConfig,
   BackgroundConfig,
@@ -48,6 +48,7 @@ import {
   editedTimeToSourceTime,
   getEditedDuration,
 } from '../utils/timelineClips';
+import { DesktopBridgeApi, isTauriRuntime } from '../utils/tauriBridge';
 import {
   playWhooshSoundEffect,
   preloadCinematicWhoosh,
@@ -61,11 +62,94 @@ export interface ExportConfig {
   fps: 30 | 60 | 120;
   codecId: string;
   quality?: RecordingQuality;
+  exportDir?: string | null;
 }
 
 const MAX_IN_FLIGHT_FRAMES = 6;
 const MAX_GIF_IN_FLIGHT_FRAMES = 4;
 const EXPORT_AUDIO_SAMPLE_RATE = 48000;
+const EXPORT_DIR_STORAGE_KEY = 'zoomix_export_dir_v1';
+const WEB_HANDLE_DB_NAME = 'zoomix-export-handles';
+const WEB_HANDLE_STORE = 'handles';
+const WEB_HANDLE_KEY = 'default-dir';
+
+interface WebDirHandle {
+  name: string;
+  queryPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+  requestPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+  getFileHandle: (
+    name: string,
+    opts?: { create?: boolean }
+  ) => Promise<{
+    createWritable: () => Promise<{
+      write: (data: Blob) => Promise<void>;
+      close: () => Promise<void>;
+    }>;
+  }>;
+}
+
+function getDesktopBridge(): DesktopBridgeApi | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { kadrDesktop?: DesktopBridgeApi }).kadrDesktop;
+}
+
+function loadSavedWebDirHandle(): Promise<WebDirHandle | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(WEB_HANDLE_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(WEB_HANDLE_STORE)) {
+          db.createObjectStore(WEB_HANDLE_STORE);
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction(WEB_HANDLE_STORE, 'readonly');
+          const getReq = tx.objectStore(WEB_HANDLE_STORE).get(WEB_HANDLE_KEY);
+          getReq.onsuccess = () => resolve((getReq.result as WebDirHandle | undefined) ?? null);
+          getReq.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function persistWebDirHandle(handle: WebDirHandle): Promise<void> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve();
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(WEB_HANDLE_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(WEB_HANDLE_STORE)) {
+          db.createObjectStore(WEB_HANDLE_STORE);
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction(WEB_HANDLE_STORE, 'readwrite');
+          tx.objectStore(WEB_HANDLE_STORE).put(handle, WEB_HANDLE_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
 
 function drawTrialWatermark(
   ctx: CanvasRenderingContext2D,
@@ -156,7 +240,22 @@ export function useVideoExporter() {
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [exportedUrl, setExportedUrl] = useState<string | null>(null);
   const [exportedFilename, setExportedFilename] = useState<string>('zoomix-studio-export.mp4');
+  const [exportedFilePath, setExportedFilePath] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportDirPath, setExportDirPath] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(EXPORT_DIR_STORAGE_KEY) || null;
+    } catch {
+      return null;
+    }
+  });
+  const [hasCustomExportDir, setHasCustomExportDir] = useState<boolean>(false);
+
+  const exportDirPathRef = useRef<string | null>(exportDirPath);
+  exportDirPathRef.current = exportDirPath;
+  const hasCustomExportDirRef = useRef<boolean>(hasCustomExportDir);
+  hasCustomExportDirRef.current = hasCustomExportDir;
+  const webDirHandleRef = useRef<WebDirHandle | null>(null);
 
   const cancelFlagRef = useRef(false);
   const workerRef = useRef<Worker | null>(null);
@@ -166,6 +265,103 @@ export function useVideoExporter() {
   const cancelWakeRef = useRef<(() => void) | null>(null);
 
   const codecOptions = useMemo(() => getSupportedExportCodecs(), []);
+
+  useEffect(() => {
+    let active = true;
+    if (isTauriRuntime()) {
+      const bridge = getDesktopBridge();
+      void bridge?.getExportDirState?.().then((state) => {
+        if (!active || !state?.path) return;
+        setExportDirPath(state.path);
+        exportDirPathRef.current = state.path;
+        setHasCustomExportDir(Boolean(state.isCustom));
+        hasCustomExportDirRef.current = Boolean(state.isCustom);
+        if (state.isCustom) {
+          try {
+            localStorage.setItem(EXPORT_DIR_STORAGE_KEY, state.path);
+          } catch {
+            // ignore storage errors
+          }
+        }
+      });
+    } else {
+      void loadSavedWebDirHandle().then((handle) => {
+        if (!active || !handle) return;
+        webDirHandleRef.current = handle;
+        setExportDirPath(handle.name);
+        exportDirPathRef.current = handle.name;
+        setHasCustomExportDir(true);
+        hasCustomExportDirRef.current = true;
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const canPickExportFolder = useMemo(() => {
+    if (isTauriRuntime()) return true;
+    if (typeof window === 'undefined') return false;
+    const picker = (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+    return typeof picker === 'function';
+  }, []);
+
+  const chooseExportFolder = useCallback(async (): Promise<string | null> => {
+    if (isTauriRuntime()) {
+      const bridge = getDesktopBridge();
+      if (!bridge?.pickExportFolder) return null;
+      const picked = await bridge.pickExportFolder(exportDirPathRef.current);
+      if (picked && picked.trim()) {
+        const clean = picked.trim();
+        setExportDirPath(clean);
+        exportDirPathRef.current = clean;
+        setHasCustomExportDir(true);
+        hasCustomExportDirRef.current = true;
+        try {
+          localStorage.setItem(EXPORT_DIR_STORAGE_KEY, clean);
+        } catch {
+          // ignore
+        }
+        return clean;
+      }
+      return null;
+    }
+
+    if (typeof window !== 'undefined') {
+      const picker = (
+        window as unknown as {
+          showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<WebDirHandle>;
+        }
+      ).showDirectoryPicker;
+      if (typeof picker === 'function') {
+        try {
+          const handle = await picker({ mode: 'readwrite' });
+          webDirHandleRef.current = handle;
+          setExportDirPath(handle.name);
+          exportDirPathRef.current = handle.name;
+          setHasCustomExportDir(true);
+          hasCustomExportDirRef.current = true;
+          await persistWebDirHandle(handle);
+          return handle.name;
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  }, []);
+
+  const openExportLocation = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    const target = exportedFilePath || exportDirPathRef.current;
+    if (isTauriRuntime() && bridge?.revealExportedFile && target) {
+      try {
+        await bridge.revealExportedFile(target);
+      } catch {
+        // ignore reveal failure
+      }
+    }
+  }, [exportedFilePath]);
 
   const clearScheduler = useCallback(() => {
     if (schedulerTimerRef.current !== null) {
@@ -201,6 +397,7 @@ export function useVideoExporter() {
       URL.revokeObjectURL(exportedUrl);
     }
     setExportedUrl(null);
+    setExportedFilePath(null);
     setExportError(null);
     setProgress(0);
     setRemainingSeconds(0);
@@ -269,6 +466,16 @@ export function useVideoExporter() {
           : createInitialClipSegments(source.duration);
       const spans = buildEditedClipSpans(effectiveClips);
 
+      // Prompt for save folder on the first desktop export if none has been saved yet
+      let activeTargetDir = config.exportDir ?? exportDirPathRef.current;
+      if (isTauriRuntime() && !hasCustomExportDirRef.current && !config.exportDir) {
+        const picked = await chooseExportFolder();
+        if (!picked) {
+          return;
+        }
+        activeTargetDir = picked;
+      }
+
       // High resolutions (1080p FHD / 4K) and high frame rates (60 / 120 FPS) require Pro
       const effectiveResolution: ExportResolutionTier = isPro
         ? config.resolution || '1080p'
@@ -276,6 +483,71 @@ export function useVideoExporter() {
       const effectiveFps: 30 | 60 | 120 = isPro ? config.fps || 30 : 30;
       const rawDuration = getEditedDuration(effectiveClips, source.duration);
       const duration = isPro ? rawDuration : Math.min(rawDuration, 60);
+
+      const finalizeExportedOutput = async (blob: Blob, filename: string) => {
+        const url = URL.createObjectURL(blob);
+        let savedPath: string | null = null;
+        const bridge = getDesktopBridge();
+
+        if (isTauriRuntime() && bridge?.saveExportedFile) {
+          try {
+            const buf = await blob.arrayBuffer();
+            savedPath = await bridge.saveExportedFile(activeTargetDir, filename, buf);
+            if (activeTargetDir) {
+              setExportDirPath(activeTargetDir);
+              exportDirPathRef.current = activeTargetDir;
+              setHasCustomExportDir(true);
+              hasCustomExportDirRef.current = true;
+              try {
+                localStorage.setItem(EXPORT_DIR_STORAGE_KEY, activeTargetDir);
+              } catch {
+                // ignore
+              }
+            }
+          } catch (saveErr) {
+            URL.revokeObjectURL(url);
+            setExportError(
+              saveErr instanceof Error ? saveErr.message : 'Failed to save exported file'
+            );
+            setIsExporting(false);
+            return;
+          }
+        } else if (webDirHandleRef.current) {
+          try {
+            const handle = webDirHandleRef.current;
+            let granted = true;
+            if (handle.queryPermission) {
+              const state = await handle.queryPermission({ mode: 'readwrite' });
+              if (state !== 'granted' && handle.requestPermission) {
+                const req = await handle.requestPermission({ mode: 'readwrite' });
+                granted = req === 'granted';
+              } else {
+                granted = state === 'granted';
+              }
+            }
+            if (granted) {
+              const fileHandle = await handle.getFileHandle(filename, { create: true });
+              const writable = await fileHandle.createWritable();
+              await writable.write(blob);
+              await writable.close();
+              savedPath = `${handle.name}/${filename}`;
+            } else {
+              triggerDownload(url, filename);
+            }
+          } catch {
+            triggerDownload(url, filename);
+          }
+        } else {
+          triggerDownload(url, filename);
+        }
+
+        setExportedUrl(url);
+        setExportedFilename(filename);
+        setExportedFilePath(savedPath);
+        setProgress(100);
+        setRemainingSeconds(0);
+        setIsExporting(false);
+      };
 
       resetExportResult();
       cancelFlagRef.current = false;
@@ -693,14 +965,8 @@ export function useVideoExporter() {
           }
 
           const blob = new Blob([gifBuffer], { type: 'image/gif' });
-          const url = URL.createObjectURL(blob);
           const filename = `zoomix-studio-${Date.now()}.gif`;
-          setExportedUrl(url);
-          setExportedFilename(filename);
-          setProgress(100);
-          setRemainingSeconds(0);
-          setIsExporting(false);
-          triggerDownload(url, filename);
+          await finalizeExportedOutput(blob, filename);
           return;
         }
 
@@ -1230,14 +1496,8 @@ export function useVideoExporter() {
 
           const finalMime = videoProfile.extension === 'mp4' ? 'video/mp4' : 'video/webm';
           const blob = new Blob([outBuffer], { type: finalMime });
-          const url = URL.createObjectURL(blob);
           const filename = `zoomix-studio-${Date.now()}.${videoProfile.extension}`;
-          setExportedUrl(url);
-          setExportedFilename(filename);
-          setProgress(100);
-          setRemainingSeconds(0);
-          setIsExporting(false);
-          triggerDownload(url, filename);
+          await finalizeExportedOutput(blob, filename);
           return;
         }
 
@@ -1326,14 +1586,8 @@ export function useVideoExporter() {
           const finalMime = recorder.mimeType || activeMime || 'video/webm';
           const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
           const blob = new Blob(chunks, { type: finalMime });
-          const url = URL.createObjectURL(blob);
           const filename = `zoomix-studio-${Date.now()}.${ext}`;
-          setExportedUrl(url);
-          setExportedFilename(filename);
-          setProgress(100);
-          setRemainingSeconds(0);
-          setIsExporting(false);
-          triggerDownload(url, filename);
+          void finalizeExportedOutput(blob, filename);
         };
 
         if (mediaRefs.video) {
@@ -1421,8 +1675,10 @@ export function useVideoExporter() {
         setIsExporting(false);
       }
     },
-    [clearScheduler, resetExportResult, terminateWorker, triggerDownload]
+    [chooseExportFolder, clearScheduler, resetExportResult, terminateWorker, triggerDownload]
   );
+
+  const canOpenFileLocation = isTauriRuntime() && Boolean(exportedFilePath || exportDirPath);
 
   return {
     codecOptions,
@@ -1431,10 +1687,17 @@ export function useVideoExporter() {
     remainingSeconds,
     exportedUrl,
     exportedFilename,
+    exportedFilePath,
+    exportDirPath,
+    hasCustomExportDir,
+    canPickExportFolder,
+    canOpenFileLocation,
     exportError,
     startExport,
     cancelExport,
     resetExportResult,
     triggerDownload,
+    chooseExportFolder,
+    openExportLocation,
   };
 }

@@ -30,6 +30,7 @@ export function createSampleZoomSegments(): ZoomSegment[] {
       focusY: 0.34,
       transitionDuration: 0.55,
       easing: 'cubic',
+      followCursor: false,
     },
     {
       id: 'zoom-sample-2',
@@ -40,6 +41,7 @@ export function createSampleZoomSegments(): ZoomSegment[] {
       focusY: 0.22,
       transitionDuration: 0.6,
       easing: 'expo',
+      followCursor: false,
     },
     {
       id: 'zoom-sample-3',
@@ -50,6 +52,7 @@ export function createSampleZoomSegments(): ZoomSegment[] {
       focusY: 0.52,
       transitionDuration: 0.5,
       easing: 'spring',
+      followCursor: false,
     },
   ];
 }

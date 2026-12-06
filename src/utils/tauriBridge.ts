@@ -19,6 +19,11 @@ export interface NativeCaptureInfo {
   isScreen: boolean;
 }
 
+export interface ExportDirState {
+  path: string;
+  isCustom: boolean;
+}
+
 export interface DesktopBridgeApi {
   isElectron?: boolean;
   isTauri?: boolean;
@@ -39,6 +44,14 @@ export interface DesktopBridgeApi {
   stopNativeCapture?: () => Promise<boolean>;
   pollNativeCaptureFrame?: (lastSeq: number) => Promise<ArrayBuffer>;
   pollNativeAudioChunk?: () => Promise<ArrayBuffer>;
+  getExportDirState?: () => Promise<ExportDirState>;
+  pickExportFolder?: (initialDir?: string | null) => Promise<string | null>;
+  saveExportedFile?: (
+    dirPath: string | null | undefined,
+    filename: string,
+    buffer: ArrayBuffer
+  ) => Promise<string>;
+  revealExportedFile?: (path: string) => Promise<boolean>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -85,6 +98,22 @@ export function initTauriDesktopBridge(): void {
     pollNativeCaptureFrame: (lastSeq: number) =>
       invoke<ArrayBuffer>('poll_native_capture_frame', { lastSeq }),
     pollNativeAudioChunk: () => invoke<ArrayBuffer>('poll_native_audio_chunk'),
+    getExportDirState: () => invoke<ExportDirState>('get_export_dir_state'),
+    pickExportFolder: (initialDir?: string | null) =>
+      invoke<string | null>('pick_export_folder', { initialDir: initialDir ?? null }),
+    saveExportedFile: (
+      dirPath: string | null | undefined,
+      filename: string,
+      buffer: ArrayBuffer
+    ) =>
+      invoke<string>('save_exported_file', new Uint8Array(buffer), {
+        headers: {
+          'x-export-dir': encodeURIComponent(dirPath ?? ''),
+          'x-export-filename': encodeURIComponent(filename),
+        },
+      }),
+    revealExportedFile: (path: string) =>
+      invoke<boolean>('reveal_exported_file', { path }),
   };
 }
 

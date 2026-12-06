@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Download, CheckCircle2, AlertTriangle, Lock, KeyRound } from 'lucide-react';
+import { X, Download, CheckCircle2, AlertTriangle, Lock, KeyRound, Folder, FolderOpen } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { ExportConfig } from '../hooks/useVideoExporter';
 import {
@@ -27,8 +27,15 @@ interface ExportModalProps {
   remainingSeconds: number;
   exportedUrl: string | null;
   exportedFilename: string;
+  exportedFilePath: string | null;
+  exportDirPath: string | null;
+  hasCustomExportDir: boolean;
+  canPickExportFolder: boolean;
+  canOpenFileLocation: boolean;
   exportError: string | null;
   onStartExport: (config: ExportConfig) => void;
+  onChooseExportFolder: () => Promise<string | null> | void;
+  onOpenFileLocation: () => Promise<void> | void;
   onCancelExport: () => void;
   onDownloadAgain: () => void;
   onRequirePro: (featureLabel: string) => void;
@@ -47,8 +54,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   remainingSeconds,
   exportedUrl,
   exportedFilename,
+  exportedFilePath,
+  exportDirPath,
+  hasCustomExportDir,
+  canPickExportFolder,
+  canOpenFileLocation,
   exportError,
   onStartExport,
+  onChooseExportFolder,
+  onOpenFileLocation,
   onCancelExport,
   onDownloadAgain,
   onRequirePro,
@@ -192,32 +206,54 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
         ) : exportedUrl ? (
           <div className="py-4 space-y-5">
-            <div className="flex items-center gap-3 p-4 rounded-lg bg-[#D1FAE5] dark:bg-[#16A34A]/10 border border-[#6EE7B7] dark:border-[#16A34A]/30">
-              <CheckCircle2 className="w-5 h-5 text-[#047857] dark:text-[#4ADE80] shrink-0" />
-              <div>
+            <div className="flex items-start gap-3 p-4 rounded-lg bg-[#D1FAE5] dark:bg-[#16A34A]/10 border border-[#6EE7B7] dark:border-[#16A34A]/30">
+              <CheckCircle2 className="w-5 h-5 text-[#047857] dark:text-[#4ADE80] shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">{t.exportCompleteTitle}</p>
                 <p className="text-xs font-mono-tabular text-[#4A4F5A] dark:text-[#98A2B8] mt-0.5">
                   {exportedFilename} · {displayDims.width} × {displayDims.height} · {displayFps} FPS
                 </p>
+                {exportedFilePath && (
+                  <p className="text-[11px] text-[#047857] dark:text-[#86EFAC] mt-1.5 leading-relaxed">
+                    <span className="font-semibold">{t.exportSavedPathLabel} </span>
+                    <span dir="ltr" className="font-mono-tabular break-all">
+                      {exportedFilePath}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-medium text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3.5 py-2 text-xs font-medium text-[#5F6570] dark:text-[#98A2B8] hover:text-[#1A1C20] dark:hover:text-[#F1F3F8] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t.closeBtn}
               </button>
               <button
                 type="button"
                 onClick={onDownloadAgain}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  canOpenFileLocation
+                    ? 'text-[#1A1C20] dark:text-[#E2E8F0] bg-[#EAE6DD] dark:bg-[#1D263B] hover:bg-[#DFDAD0] dark:hover:bg-[#26324E] border border-[#D3CDC1] dark:border-[#38476B]'
+                    : 'text-white bg-[#4F6EF7] hover:bg-[#3F5EE6]'
+                }`}
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{t.downloadAgainBtn}</span>
+                <span>{canOpenFileLocation ? t.downloadCopyBtn : t.downloadAgainBtn}</span>
               </button>
+              {canOpenFileLocation && (
+                <button
+                  type="button"
+                  onClick={() => void onOpenFileLocation()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>{t.openFileLocationBtn}</span>
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -330,6 +366,42 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </label>
             </div>
 
+            {/* Save Folder Path Selection (persisted as default for future exports) */}
+            {canPickExportFolder && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">
+                    {t.exportSaveFolderLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2.5 p-2.5 rounded-lg bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E]">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <Folder className="w-4 h-4 text-[#4F6EF7] shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p
+                        dir="ltr"
+                        title={exportDirPath || undefined}
+                        className="text-xs font-mono-tabular text-[#1A1C20] dark:text-[#F1F3F8] truncate"
+                      >
+                        {exportDirPath || t.exportSaveFolderAutoAsk}
+                      </p>
+                      <p className="text-[10px] text-[#5F6570] dark:text-[#8E98B0] truncate mt-0.5">
+                        {hasCustomExportDir ? t.exportSaveFolderDefaultHint : t.exportSaveFolderAutoAsk}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onChooseExportFolder()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#1A1C20] dark:text-[#E2E8F0] bg-[#F7F5F0] dark:bg-[#1D263B] hover:bg-[#FFFFFF] dark:hover:bg-[#26324E] border border-[#D3CDC1] dark:border-[#38476B] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-[#4F6EF7]" />
+                    <span>{hasCustomExportDir ? t.changeExportFolderBtn : t.chooseExportFolderBtn}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Free Trial Notices */}
             {!isPro && (
               <div className="p-3 rounded-lg bg-[#FEF3C7] dark:bg-[#F59E0B]/10 border border-[#FCD34D] dark:border-[#F59E0B]/30 space-y-2 text-xs text-[#92400E] dark:text-[#FDE68A]">
@@ -377,6 +449,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     fps: effectiveFps,
                     codecId,
                     quality: effectiveQuality,
+                    exportDir: hasCustomExportDir ? exportDirPath : undefined,
                   })
                 }
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#4F6EF7] hover:bg-[#3F5EE6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"

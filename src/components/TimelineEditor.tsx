@@ -242,7 +242,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onDuplicateMediaOverlay,
   onDeleteMediaOverlay,
   onOpenMediaOverlaysTab,
-  defaultFollowCursor = true,
+  defaultFollowCursor = false,
   onToggleDefaultFollowCursor,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -320,8 +320,8 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   const isMediaSplitMode = keyboardTarget === 'media' && Boolean(selectedMediaItem);
   const canSplitSelectedMedia = Boolean(
     selectedMediaItem &&
-      currentTime - selectedMediaItem.startTime >= 0.25 &&
-      selectedMediaItem.endTime - currentTime >= 0.25
+      currentTime - selectedMediaItem.startTime >= 0.04 &&
+      selectedMediaItem.endTime - currentTime >= 0.04
   );
 
   const handleChangeTimelineZoom = (nextVal: number) => {
@@ -923,7 +923,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
               zoomSegments.find((s) => currentTime >= s.startTime && currentTime <= s.endTime) ||
               null;
             const isFollowCursorEnabled = activeZoomForFollow
-              ? activeZoomForFollow.followCursor !== false
+              ? activeZoomForFollow.followCursor === true
               : defaultFollowCursor;
             const handleToggleFollowCursorToolbar = () => {
               const nextVal = !isFollowCursorEnabled;
@@ -1820,7 +1820,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
                 );
                 const isSelected = layer.id === selectedMediaOverlayId;
                 const canSplitThis =
-                  currentTime - startTime >= 0.25 && endTime - currentTime >= 0.25;
+                  currentTime - startTime >= 0.04 && endTime - currentTime >= 0.04;
 
                 const colorClasses =
                   layer.kind === 'webcam'

@@ -1306,12 +1306,19 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
         );
         const proj = projectCanvasPt(b.cx, b.cy);
         const topPct = ((proj.y - b.h / 2) / dims.height) * 100;
+        const displayScale = stageSize ? stageSize.width / dims.width : 1;
+        const rawRadius = Math.min(
+          b.w / 2,
+          b.h / 2,
+          Math.max(0, (activeSelectedCallout.borderRadius ?? 12) * scaleToRef)
+        );
         calloutGizmo = {
           mode: 'box',
           leftPct: ((proj.x - b.w / 2) / dims.width) * 100,
           topPct,
           widthPct: (b.w / dims.width) * 100,
           heightPct: (b.h / dims.height) * 100,
+          borderRadiusPx: Math.max(0, rawRadius * displayScale),
           placeBarBelow: topPct < 14,
         };
       }
@@ -1731,7 +1738,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
                 top: `${calloutGizmo.topPct}%`,
                 width: `${calloutGizmo.widthPct}%`,
                 height: `${calloutGizmo.heightPct}%`,
-                ...(calloutGizmo.mode === 'text' && calloutGizmo.borderRadiusPx !== undefined
+                ...(calloutGizmo.borderRadiusPx !== undefined
                   ? { borderRadius: `${calloutGizmo.borderRadiusPx.toFixed(1)}px` }
                   : {}),
               }}
@@ -1742,7 +1749,7 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
               className={`absolute z-20 cursor-move touch-none select-none border-dashed border-[#A855F7] ${
                 calloutGizmo.mode === 'text'
                   ? 'border-[1.5px]'
-                  : 'rounded-lg border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]'
+                  : 'border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]'
               }`}
             >
               <div

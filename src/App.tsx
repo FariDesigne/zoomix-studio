@@ -179,7 +179,7 @@ export default function App() {
     'clip' | 'zoom' | 'overlay' | 'media' | 'callout' | 'transition' | null
   >(null);
   const [activeTab, setActiveTab] = useState<InspectorTab>('zoom');
-  const [defaultFollowCursor, setDefaultFollowCursor] = useState<boolean>(true);
+  const [defaultFollowCursor, setDefaultFollowCursor] = useState<boolean>(false);
   const [showDesktopCamPermModal, setShowDesktopCamPermModal] = useState(false);
   const desktopCamPermResolverRef = useRef<((allowed: boolean) => void) | null>(null);
 
@@ -1910,8 +1910,8 @@ export default function App() {
               height: 0.22,
               text: '',
               fontSize: 26,
-              color: '#F59E0B',
-              bgColor: '#F59E0B',
+              color: '#EF4444',
+              bgColor: '#EF4444',
               bgOpacity: 0.16,
               strokeWidth: 5,
               borderRadius: 16,
@@ -3165,6 +3165,11 @@ export default function App() {
           remainingSeconds={exporter.remainingSeconds}
           exportedUrl={exporter.exportedUrl}
           exportedFilename={exporter.exportedFilename}
+          exportedFilePath={exporter.exportedFilePath}
+          exportDirPath={exporter.exportDirPath}
+          hasCustomExportDir={exporter.hasCustomExportDir}
+          canPickExportFolder={exporter.canPickExportFolder}
+          canOpenFileLocation={exporter.canOpenFileLocation}
           exportError={exporter.exportError}
           onStartExport={(config) =>
             exporter.startExport({
@@ -3184,6 +3189,8 @@ export default function App() {
               isPro,
             })
           }
+          onChooseExportFolder={exporter.chooseExportFolder}
+          onOpenFileLocation={exporter.openExportLocation}
           onCancelExport={exporter.cancelExport}
           onDownloadAgain={() => {
             if (exporter.exportedUrl) {

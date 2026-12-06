@@ -273,7 +273,7 @@ fn compute_target_dimensions(src_w: u32, src_h: u32, quality: &str) -> (u32, u32
         let (cap_w, cap_h) = if quality == "good" {
             if portrait { (1080u32, 1920u32) } else { (1920u32, 1080u32) }
         } else {
-            if portrait { (720u32, 1280u32) } else { (1280u32, 720u32) }
+            if portrait { (900u32, 1600u32) } else { (1600u32, 900u32) }
         };
         let scale = (cap_w as f64 / sw as f64)
             .min(cap_h as f64 / sh as f64)
@@ -1043,16 +1043,53 @@ mod win_impl {
                     self.scratch_out.extend_from_slice(crop_buf_ptr);
                 } else {
                     self.scratch_out.resize(total_len, 0);
-                    let x_lut: Vec<usize> = (0..out_w).map(|dx| ((dx * crop_w) / out_w) * 4).collect();
+                    let scale_x = crop_w as f64 / out_w as f64;
+                    let scale_y = crop_h as f64 / out_h as f64;
+                    let max_x = crop_w.saturating_sub(1);
+                    let max_y = crop_h.saturating_sub(1);
+                    let x_lut: Vec<(usize, usize, u32, u32)> = (0..out_w)
+                        .map(|dx| {
+                            let sx = ((dx as f64 + 0.5) * scale_x - 0.5).clamp(0.0, max_x as f64);
+                            let x0 = sx.floor() as usize;
+                            let x1 = (x0 + 1).min(max_x);
+                            let wx1 = ((sx - x0 as f64) * 256.0).round().clamp(0.0, 256.0) as u32;
+                            let wx0 = 256 - wx1;
+                            (x0 * 4, x1 * 4, wx0, wx1)
+                        })
+                        .collect();
+                    let crop_row_bytes = crop_w * 4;
                     for dy in 0..out_h {
-                        let sy = (dy * crop_h) / out_h;
-                        let src_row_off = sy * crop_w * 4;
+                        let sy = ((dy as f64 + 0.5) * scale_y - 0.5).clamp(0.0, max_y as f64);
+                        let y0 = sy.floor() as usize;
+                        let y1 = (y0 + 1).min(max_y);
+                        let wy1 = ((sy - y0 as f64) * 256.0).round().clamp(0.0, 256.0) as u32;
+                        let wy0 = 256 - wy1;
+                        let row0 = &crop_buf_ptr[y0 * crop_row_bytes..(y0 + 1) * crop_row_bytes];
+                        let row1 = &crop_buf_ptr[y1 * crop_row_bytes..(y1 + 1) * crop_row_bytes];
                         let dst_row_off = 24 + dy * out_w * 4;
-                        let src_row = &crop_buf_ptr[src_row_off..src_row_off + crop_w * 4];
                         let dst_row = &mut self.scratch_out[dst_row_off..dst_row_off + out_w * 4];
-                        for (dx, &sx_byte) in x_lut.iter().enumerate() {
+                        for (dx, &(x0b, x1b, wx0, wx1)) in x_lut.iter().enumerate() {
+                            let w00 = wx0 * wy0;
+                            let w10 = wx1 * wy0;
+                            let w01 = wx0 * wy1;
+                            let w11 = wx1 * wy1;
                             let d_idx = dx * 4;
-                            dst_row[d_idx..d_idx + 4].copy_from_slice(&src_row[sx_byte..sx_byte + 4]);
+                            let b = (row0[x0b] as u32) * w00
+                                + (row0[x1b] as u32) * w10
+                                + (row1[x0b] as u32) * w01
+                                + (row1[x1b] as u32) * w11;
+                            let g = (row0[x0b + 1] as u32) * w00
+                                + (row0[x1b + 1] as u32) * w10
+                                + (row1[x0b + 1] as u32) * w01
+                                + (row1[x1b + 1] as u32) * w11;
+                            let r = (row0[x0b + 2] as u32) * w00
+                                + (row0[x1b + 2] as u32) * w10
+                                + (row1[x0b + 2] as u32) * w01
+                                + (row1[x1b + 2] as u32) * w11;
+                            dst_row[d_idx] = ((b + 32768) >> 16) as u8;
+                            dst_row[d_idx + 1] = ((g + 32768) >> 16) as u8;
+                            dst_row[d_idx + 2] = ((r + 32768) >> 16) as u8;
+                            dst_row[d_idx + 3] = 255;
                         }
                     }
                 }

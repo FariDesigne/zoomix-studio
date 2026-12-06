@@ -50,6 +50,80 @@ export interface CameraState {
   cardOffsetY: number; // -1..1 vertical pan offset during zoom
 }
 
+function getSortedCursorTrack(cursorTrack?: CursorPoint[]): CursorPoint[] {
+  if (!cursorTrack || cursorTrack.length === 0) return [];
+  if (cursorTrack.length > 1 && cursorTrack[0].time > cursorTrack[cursorTrack.length - 1].time) {
+    return [...cursorTrack].sort((a, b) => a.time - b.time);
+  }
+  return cursorTrack;
+}
+
+function interpolateSortedTrackAt(
+  sorted: CursorPoint[],
+  time: number
+): { x: number; y: number } {
+  const n = sorted.length;
+  if (n === 0) return { x: 0.5, y: 0.5 };
+  if (time <= sorted[0].time) return { x: sorted[0].x, y: sorted[0].y };
+  if (time >= sorted[n - 1].time) return { x: sorted[n - 1].x, y: sorted[n - 1].y };
+
+  let lo = 0;
+  let hi = n - 2;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid].time <= time && time <= sorted[mid + 1].time) {
+      const span = Math.max(0.001, sorted[mid + 1].time - sorted[mid].time);
+      const alpha = Math.max(0, Math.min(1, (time - sorted[mid].time) / span));
+      const smoothAlpha = span <= 0.12 ? alpha : applyEasing(alpha, 'cubic');
+      return {
+        x: sorted[mid].x + (sorted[mid + 1].x - sorted[mid].x) * smoothAlpha,
+        y: sorted[mid].y + (sorted[mid + 1].y - sorted[mid].y) * smoothAlpha,
+      };
+    }
+    if (sorted[mid].time > time) {
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return { x: sorted[n - 1].x, y: sorted[n - 1].y };
+}
+
+function sampleSmoothedFollowTarget(
+  time: number,
+  sorted: CursorPoint[]
+): { x: number; y: number } {
+  if (sorted.length === 0) return { x: 0.5, y: 0.5 };
+  if (sorted.length === 1) return { x: sorted[0].x, y: sorted[0].y };
+
+  // Symmetric-leaning Gaussian temporal filter over [t - 0.48s, t + 0.32s]
+  // Removes raw mouse micro-jitter while keeping camera panning fluid and responsive.
+  const winStart = -0.48;
+  const winEnd = 0.32;
+  const steps = 20;
+  const sigma = 0.21;
+  const invTwoSigmaSq = 1 / (2 * sigma * sigma);
+
+  let sumX = 0;
+  let sumY = 0;
+  let sumW = 0;
+
+  for (let s = 0; s <= steps; s++) {
+    const dt = winStart + ((winEnd - winStart) * s) / steps;
+    const w = Math.exp(-(dt * dt) * invTwoSigmaSq);
+    const pt = interpolateSortedTrackAt(sorted, time + dt);
+    sumX += pt.x * w;
+    sumY += pt.y * w;
+    sumW += w;
+  }
+
+  if (sumW <= 0) return interpolateSortedTrackAt(sorted, time);
+  return {
+    x: sumX / sumW,
+    y: sumY / sumW,
+  };
+}
+
 function sampleCursorTrack(
   time: number,
   cursorTrack?: CursorPoint[],
@@ -60,50 +134,24 @@ function sampleCursorTrack(
   hasTrack: boolean;
   rippleProgress: number | null;
   idleSeconds: number;
+  sorted: CursorPoint[];
 } {
-  if (!cursorTrack || cursorTrack.length === 0) {
-    return { x: 0.5, y: 0.5, hasTrack: false, rippleProgress: null, idleSeconds: 0 };
+  const sorted = getSortedCursorTrack(cursorTrack);
+  if (sorted.length === 0) {
+    return { x: 0.5, y: 0.5, hasTrack: false, rippleProgress: null, idleSeconds: 0, sorted };
   }
 
-  const sorted =
-    cursorTrack.length > 1 && cursorTrack[0].time > cursorTrack[cursorTrack.length - 1].time
-      ? [...cursorTrack].sort((a, b) => a.time - b.time)
-      : cursorTrack;
-
-  let x = sorted[0].x;
-  let y = sorted[0].y;
+  const pos = interpolateSortedTrackAt(sorted, time);
   let lastActiveTime = sorted[0].time;
 
-  if (time <= sorted[0].time) {
-    x = sorted[0].x;
-    y = sorted[0].y;
-    lastActiveTime = sorted[0].time;
-  } else {
-    for (let i = 0; i < sorted.length; i++) {
+  if (time > sorted[0].time) {
+    for (let i = 1; i < sorted.length; i++) {
       const pt = sorted[i];
       if (pt.time > time) break;
-      if (i > 0) {
-        const prev = sorted[i - 1];
-        const moved = Math.hypot(pt.x - prev.x, pt.y - prev.y);
-        if (moved > 0.004 || pt.isClick) {
-          lastActiveTime = pt.time;
-        }
-      }
-    }
-
-    if (time >= sorted[sorted.length - 1].time) {
-      x = sorted[sorted.length - 1].x;
-      y = sorted[sorted.length - 1].y;
-    } else {
-      for (let i = 0; i < sorted.length - 1; i++) {
-        if (time >= sorted[i].time && time <= sorted[i + 1].time) {
-          const span = Math.max(0.001, sorted[i + 1].time - sorted[i].time);
-          const alpha = Math.max(0, Math.min(1, (time - sorted[i].time) / span));
-          const smoothAlpha = span <= 0.12 ? alpha : applyEasing(alpha, 'cubic');
-          x = sorted[i].x + (sorted[i + 1].x - sorted[i].x) * smoothAlpha;
-          y = sorted[i].y + (sorted[i + 1].y - sorted[i].y) * smoothAlpha;
-          break;
-        }
+      const prev = sorted[i - 1];
+      const moved = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+      if (moved > 0.004 || pt.isClick) {
+        lastActiveTime = pt.time;
       }
     }
   }
@@ -120,11 +168,12 @@ function sampleCursorTrack(
   }
 
   return {
-    x,
-    y,
+    x: pos.x,
+    y: pos.y,
     hasTrack: true,
     rippleProgress,
     idleSeconds: Math.max(0, time - lastActiveTime),
+    sorted,
   };
 }
 
@@ -136,7 +185,8 @@ export function computeCameraStateAtTime(
   clickSpeed = 1
 ): CameraState {
   const safeClickSpeed = Math.max(0.4, Math.min(2.5, Number.isFinite(clickSpeed) ? clickSpeed : 1));
-  const tracked = sampleCursorTrack(cursorTime ?? time, cursorTrack, safeClickSpeed);
+  const effectiveCursorTime = cursorTime ?? time;
+  const tracked = sampleCursorTrack(effectiveCursorTime, cursorTrack, safeClickSpeed);
 
   let scale = 1;
   let focusX = 0.5;
@@ -174,10 +224,13 @@ export function computeCameraStateAtTime(
       zoomBlend = eased;
       scale = 1 + (targetScale - 1) * eased;
 
-      // If segment follows cursor and a cursorTrack exists, blend live cursor smoothly with segment anchor
-      const shouldFollowCursor = seg.followCursor !== false && tracked.hasTrack;
-      const targetX = shouldFollowCursor ? tracked.x : seg.focusX;
-      const targetY = shouldFollowCursor ? tracked.y : seg.focusY;
+      // Follow cursor only when explicitly enabled, using temporal smoothing so panning glides smoothly
+      const shouldFollowCursor = seg.followCursor === true && tracked.hasTrack;
+      const smoothedTarget = shouldFollowCursor
+        ? sampleSmoothedFollowTarget(effectiveCursorTime, tracked.sorted)
+        : null;
+      const targetX = smoothedTarget ? smoothedTarget.x : seg.focusX;
+      const targetY = smoothedTarget ? smoothedTarget.y : seg.focusY;
 
       // Direct linear interpolation of the clamped final viewport offset keeps Zoom In/Out
       // moving in a strict straight line toward the target without edge-bounce or S-curves.
