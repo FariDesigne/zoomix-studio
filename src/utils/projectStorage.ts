@@ -174,7 +174,9 @@ export function generateProjectThumbnail(params: {
       mediaOverlays,
       mediaOverlayDrawables,
       showFocusGuide: false,
-      showCustomCursorArrow: source.origin === 'sample',
+      showCustomCursorArrow:
+        source.origin === 'sample' ||
+        (source.origin === 'recorded' && source.cursorBakedIn === false),
     });
 
     return canvas.toDataURL('image/jpeg', 0.82);
@@ -339,6 +341,7 @@ export async function saveProjectToDB(params: {
       capturedQuality: params.source.capturedQuality,
       capturedFps: params.source.capturedFps,
       clickSoundBakedIn: params.source.clickSoundBakedIn,
+      cursorBakedIn: params.source.cursorBakedIn,
     },
     frame: params.frame,
     background: {
@@ -474,6 +477,7 @@ export async function loadProjectFromDB(id: string): Promise<{
         capturedQuality: summary.sourceMeta.capturedQuality,
         capturedFps: summary.sourceMeta.capturedFps,
         clickSoundBakedIn: summary.sourceMeta.clickSoundBakedIn,
+        cursorBakedIn: summary.sourceMeta.cursorBakedIn,
       },
       bgImageUrl,
       bgmUrl,

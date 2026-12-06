@@ -39,6 +39,7 @@ pub struct CursorNormalizedPoint {
     pub x: f64,
     pub y: f64,
     pub left_down: bool,
+    pub time_us: Option<u64>,
 }
 
 #[cfg(not(windows))]
@@ -1907,6 +1908,7 @@ fn get_cursor_normalized(
         x: nx,
         y: ny,
         left_down: platform_cursor::is_left_button_down(),
+        time_us: capture_state.elapsed_active_us(),
     }
 }
 

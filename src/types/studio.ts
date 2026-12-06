@@ -264,6 +264,7 @@ export interface VideoSource {
   capturedQuality?: RecordingQuality;
   capturedFps?: 30 | 60 | 120;
   clickSoundBakedIn?: boolean;
+  cursorBakedIn?: boolean;
 }
 
 export interface DesktopCaptureSource {
@@ -312,6 +313,7 @@ export interface SavedProjectSummary {
     capturedQuality?: RecordingQuality;
     capturedFps?: 30 | 60 | 120;
     clickSoundBakedIn?: boolean;
+    cursorBakedIn?: boolean;
   };
   frame: FrameConfig;
   background: BackgroundConfig;

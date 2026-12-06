@@ -385,7 +385,9 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       mediaOverlayDrawables,
       showFocusGuide: showReticle,
       selectedSegment,
-      showCustomCursorArrow: source.origin === 'sample',
+      showCustomCursorArrow:
+        source.origin === 'sample' ||
+        (source.origin === 'recorded' && source.cursorBakedIn === false),
     });
   }, [
     dims.width,

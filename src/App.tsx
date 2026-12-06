@@ -1112,55 +1112,11 @@ export default function App() {
     [isPro, pushNotice, recorder, t.recordingLimitReachedNotice]
   );
 
-  // Keep Tauri WebView2 locale synchronized with UI language (auto-relaunch when idle in release builds)
-  const sourcePresenceRef = useRef(false);
-  sourcePresenceRef.current = Boolean(source);
-  const recorderBusyRef = useRef(false);
-  recorderBusyRef.current = Boolean(recorder.isRecording || recorder.countdown !== null);
-
+  // Keep persisted Tauri app language synchronized without restarting or resizing the window
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let cancelled = false;
-    const isIdle = !sourcePresenceRef.current && !recorderBusyRef.current;
-    let canAttemptRelaunch = isIdle;
-    const guardKey = 'zoomix_lang_relaunch_guard_v1';
-
-    if (canAttemptRelaunch) {
-      try {
-        const rawGuard = window.localStorage.getItem(guardKey);
-        if (rawGuard) {
-          const [prevLang, prevTsRaw] = rawGuard.split(':');
-          const prevTs = Number(prevTsRaw);
-          if (prevLang === lang && Number.isFinite(prevTs) && Date.now() - prevTs < 5000) {
-            canAttemptRelaunch = false;
-          }
-        }
-        if (canAttemptRelaunch) {
-          window.localStorage.setItem(guardKey, `${lang}:${Date.now()}`);
-        }
-      } catch {
-        // Ignore storage restrictions
-      }
-    }
-
-    syncTauriAppLanguage(lang, canAttemptRelaunch).then((res) => {
-      if (cancelled || !res) return;
-      if (!res.restarting && canAttemptRelaunch) {
-        try {
-          window.localStorage.removeItem(guardKey);
-        } catch {
-          // Ignore storage restrictions
-        }
-      }
-      if (res.needsRestart && !res.restarting) {
-        pushNotice('info', translations[lang].langRestartRequiredNotice);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [lang, pushNotice]);
+    void syncTauriAppLanguage(lang, false);
+  }, [lang]);
 
   // Video Exporter Hook
   const exporter = useVideoExporter();

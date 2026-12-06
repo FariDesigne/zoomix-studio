@@ -23,7 +23,12 @@ export interface DesktopBridgeApi {
   isElectron?: boolean;
   isTauri?: boolean;
   isDesktop?: boolean;
-  getCursorNormalized?: () => Promise<{ x: number; y: number; leftDown?: boolean }>;
+  getCursorNormalized?: () => Promise<{
+    x: number;
+    y: number;
+    leftDown?: boolean;
+    timeUs?: number | null;
+  }>;
   startCursorTracker?: (cfg?: CursorConfig) => Promise<boolean>;
   setCursorTrackerPaused?: (paused: boolean) => Promise<boolean>;
   stopCursorTracker?: () => Promise<boolean>;
@@ -68,7 +73,9 @@ export function initTauriDesktopBridge(): void {
     updateOverlayConfig: (cursorConfig: CursorConfig) =>
       invoke<boolean>('update_overlay_config', { cursorConfig }),
     getCursorNormalized: () =>
-      invoke<{ x: number; y: number; leftDown?: boolean }>('get_cursor_normalized'),
+      invoke<{ x: number; y: number; leftDown?: boolean; timeUs?: number | null }>(
+        'get_cursor_normalized'
+      ),
     listCaptureSources: () => invoke<DesktopCaptureSource[]>('list_capture_sources'),
     startNativeCapture: (options: StartNativeCaptureOptions) =>
       invoke<NativeCaptureInfo>('start_native_capture', { options }),

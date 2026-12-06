@@ -39,7 +39,8 @@ export type RecorderNoticeKey =
   | 'systemAudioMissingNotice'
   | 'micDeniedNotice'
   | 'screenDeniedNotice'
-  | 'iframeBlockedNotice';
+  | 'iframeBlockedNotice'
+  | 'fileDecodeError';
 
 export interface RecordedWebcamClip {
   url: string;
@@ -149,6 +150,7 @@ async function negotiateWebCodecsProfile(params: {
         height: params.height,
         bitrate,
         framerate: params.fps,
+        latencyMode: 'realtime',
         hardwareAcceleration: 'no-preference',
         ...extra,
       });
@@ -167,7 +169,9 @@ async function negotiateWebCodecsProfile(params: {
       'avc1.64002A',
       'avc1.640028',
       'avc1.4D402A',
+      'avc1.42E01F',
       'avc1.42E01E',
+      'avc1.42001E',
     ];
     for (const c of h264Candidates) {
       if (await testVideo(c, 'h264', { avc: { format: 'avc' } } as Partial<VideoEncoderConfig>)) {
@@ -226,6 +230,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
   const displayStreamRef = useRef<MediaStream | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const scriptProcRef = useRef<ScriptProcessorNode | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
@@ -266,6 +271,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
     displayStreamRef.current = null;
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
+    if (scriptProcRef.current) {
+      try {
+        scriptProcRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      scriptProcRef.current = null;
+    }
     if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
       audioCtxRef.current.close().catch(() => {});
     }
@@ -296,6 +309,23 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       }
 
       const quality: RecordingQuality = options.quality || 'excellent';
+      const frameDurUs = Math.max(1000, Math.round(1_000_000 / Math.max(1, options.fps)));
+
+      // Create & unlock AudioContext synchronously inside user click gesture before async awaits
+      let audioCtx: AudioContext | null = null;
+      if (options.includeSystemAudio || options.includeMicAudio) {
+        try {
+          try {
+            audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+          } catch {
+            audioCtx = new AudioContext();
+          }
+          audioCtxRef.current = audioCtx;
+          void audioCtx.resume().catch(() => {});
+        } catch {
+          audioCtx = null;
+        }
+      }
 
       // Acquire microphone before countdown so OS permission prompt does not interrupt
       let micStream: MediaStream | null = null;
@@ -332,6 +362,10 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         return;
       }
 
+      const wantSeparateCustomCursor =
+        !options.hideSystemCursor &&
+        Boolean(options.cursorConfig?.cursorStyle && options.cursorConfig.cursorStyle !== 'system');
+
       let captureInfo: NativeCaptureInfo;
       try {
         captureInfo = await kadrDesktop.startNativeCapture({
@@ -339,7 +373,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           isScreen: target.isScreen,
           fps: options.fps,
           quality,
-          includeCursor: !options.hideSystemCursor,
+          includeCursor: !options.hideSystemCursor && !wantSeparateCustomCursor,
           includeSystemAudio: options.includeSystemAudio,
           includeWindowPopups: Boolean(options.includeWindowPopups),
         });
@@ -357,21 +391,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       const hasAnyAudio = hasSysAudio || hasMicAudio;
 
       // Setup unified Web Audio mixing graph (never played back to speakers!)
-      let audioCtx: AudioContext | null = null;
       let mixerGain: GainNode | null = null;
       let silentSink: GainNode | null = null;
       let audioPollTimer: number | null = null;
       let nextAudioScheduleTime = 0;
       let audioSampleRate = 48000;
 
-      if (hasAnyAudio) {
+      if (hasAnyAudio && audioCtx) {
         try {
-          try {
-            audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-          } catch {
-            audioCtx = new AudioContext();
-          }
-          audioCtxRef.current = audioCtx;
           audioSampleRate = audioCtx.sampleRate || 48000;
           await audioCtx.resume().catch(() => {});
 
@@ -447,6 +474,10 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           audioCtx = null;
           mixerGain = null;
         }
+      } else if (audioCtx && audioCtx.state !== 'closed') {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+        audioCtxRef.current = null;
       }
 
       const targetAudioBps = getTargetAudioBitrate(quality);
@@ -493,8 +524,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }
       }
 
-      // Setup cursor tracker & synchronized cursor polling
-      const recordedCursorTrack: CursorPoint[] = [];
+      // Setup cursor tracker & synchronized cursor polling (shared Rust monotonic clock)
+      const rawCursorSamples: Array<{
+        timeUs: number | null;
+        fallbackMs: number;
+        x: number;
+        y: number;
+        isClick?: boolean;
+      }> = [];
       let cursorPollId: number | null = null;
       let cursorPollInFlight = false;
       let prevLeftDown = false;
@@ -505,15 +542,17 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           kadrDesktop.startCursorTracker?.(options.cursorConfig).catch(() => {}),
           new Promise<void>((resolve) => window.setTimeout(resolve, 120)),
         ]);
-        const cursorPollIntervalMs = options.fps >= 120 ? 8 : options.fps >= 60 ? 14 : 25;
+        const cursorPollIntervalMs = options.fps >= 120 ? 8 : 14;
         cursorPollId = window.setInterval(async () => {
           if (cursorPollInFlight || !nativeSessionActiveRef.current || nativePausedRef.current) {
             return;
           }
           cursorPollInFlight = true;
           try {
-            const sampleTimeMs = performance.now();
+            const reqTimeMs = performance.now();
             const pt = await kadrDesktop.getCursorNormalized!();
+            const ackTimeMs = performance.now();
+            const sampleTimeMs = (reqTimeMs + ackTimeMs) * 0.5;
             const isLeftDown = Boolean(pt.leftDown);
             const justClicked = isLeftDown && !prevLeftDown;
             prevLeftDown = isLeftDown;
@@ -521,12 +560,13 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               playClickSoundEffect();
               liveClickSoundPlayed = true;
             }
-            const liveElapsedSec = Math.max(
-              0,
-              (sampleTimeMs - startTimeRef.current - pausedAccumRef.current) / 1000
-            );
-            recordedCursorTrack.push({
-              time: Number(liveElapsedSec.toFixed(3)),
+            rawCursorSamples.push({
+              timeUs:
+                typeof pt.timeUs === 'number' && Number.isFinite(pt.timeUs) ? pt.timeUs : null,
+              fallbackMs: Math.max(
+                0,
+                sampleTimeMs - startTimeRef.current - pausedAccumRef.current
+              ),
               x: Number(pt.x.toFixed(4)),
               y: Number(pt.y.toFixed(4)),
               ...(justClicked ? { isClick: true } : {}),
@@ -539,12 +579,30 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }, cursorPollIntervalMs);
       }
 
-      // Configure video + audio sink (WebCodecs muxer preferred; canvas MediaRecorder fallback)
+      // Configure video + audio sink (WebCodecs muxer preferred; canvas MediaRecorder fallback / live recovery)
       let mp4Muxer: Mp4Muxer.Muxer<Mp4Muxer.ArrayBufferTarget> | null = null;
       let webmMuxer: WebmMuxer.Muxer<WebmMuxer.ArrayBufferTarget> | null = null;
       let videoEncoder: VideoEncoder | null = null;
       let audioEncoder: AudioEncoder | null = null;
       let scriptProc: ScriptProcessorNode | null = null;
+      let totalAudioFrames = 0;
+      let encodedAudioChunksInput = 0;
+
+      let webCodecsBroken = false;
+      let muxedVideoChunkCount = 0;
+      let muxedAudioChunkCount = 0;
+      let hasVideoDecoderConfig = false;
+      let firstVideoTsUs: number | null = null;
+      let firstVideoPerfMs: number | null = null;
+      let lastEncodedVideoTsUs = -1;
+      let lastMuxedVideoTsUs = -1;
+      let lastMuxedAudioTsUs = -1;
+      let latestFrameSnapshot: {
+        w: number;
+        h: number;
+        fmtByte: number;
+        pixels: Uint8Array;
+      } | null = null;
 
       let fallbackCanvas: HTMLCanvasElement | null = null;
       let fallbackCtx: CanvasRenderingContext2D | null = null;
@@ -554,11 +612,120 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       let fallbackSupportsRequestFrame = false;
       let fallbackRecorder: MediaRecorder | null = null;
       let fallbackStopPromise: Promise<void> | null = null;
+      const fallbackMime = selectPreferredRecordingMime(hasAnyAudio, quality) || 'video/webm';
 
       const outputMime =
-        webCodecsProfile?.mimeType ||
-        selectPreferredRecordingMime(hasAnyAudio, quality) ||
-        'video/webm';
+        webCodecsProfile?.mimeType || fallbackMime;
+
+      const ensureFallbackRecorder = (w: number, h: number) => {
+        if (fallbackRecorder) return;
+        const targetW = Math.max(2, w || captureInfo.width);
+        const targetH = Math.max(2, h || captureInfo.height);
+        fallbackCanvas = document.createElement('canvas');
+        fallbackCanvas.width = targetW;
+        fallbackCanvas.height = targetH;
+        fallbackCtx = getCrisp2DContext(fallbackCanvas, { alpha: false });
+        if (fallbackCtx) {
+          fallbackImageData = fallbackCtx.createImageData(targetW, targetH);
+        }
+        fallbackStream = fallbackCanvas.captureStream(0);
+        fallbackTrack =
+          (fallbackStream.getVideoTracks()[0] as
+            | (MediaStreamTrack & { requestFrame?: () => void })
+            | undefined) ?? null;
+        fallbackSupportsRequestFrame = Boolean(
+          fallbackTrack && typeof fallbackTrack.requestFrame === 'function'
+        );
+        if (!fallbackSupportsRequestFrame) {
+          fallbackStream.getTracks().forEach((t) => t.stop());
+          fallbackStream = fallbackCanvas.captureStream(options.fps);
+          fallbackTrack =
+            (fallbackStream.getVideoTracks()[0] as
+              | (MediaStreamTrack & { requestFrame?: () => void })
+              | undefined) ?? null;
+        }
+        if (audioCtx && mixerGain) {
+          try {
+            const dest = audioCtx.createMediaStreamDestination();
+            mixerGain.connect(dest);
+            dest.stream.getAudioTracks().forEach((t) => fallbackStream?.addTrack(t));
+          } catch {
+            // Ignore secondary fallback audio wiring error
+          }
+        }
+
+        const targetVideoBps = computeTargetBitrate({
+          width: targetW,
+          height: targetH,
+          fps: options.fps,
+          quality,
+          codecKind: getCodecFamilyFromMimeOrId(fallbackMime),
+        });
+        try {
+          fallbackRecorder = new MediaRecorder(fallbackStream, {
+            videoBitsPerSecond: targetVideoBps,
+            ...(hasAnyAudio ? { audioBitsPerSecond: targetAudioBps } : {}),
+            ...(fallbackMime ? { mimeType: fallbackMime } : {}),
+          });
+        } catch {
+          fallbackRecorder = new MediaRecorder(fallbackStream);
+        }
+        mediaRecorderRef.current = fallbackRecorder;
+        fallbackRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            chunksRef.current.push(ev.data);
+          }
+        };
+        fallbackStopPromise = new Promise<void>((resolve) => {
+          if (!fallbackRecorder) return resolve();
+          fallbackRecorder.onstop = () => resolve();
+        });
+        fallbackRecorder.start(250);
+      };
+
+      const paintRawFrameToFallbackCanvas = (
+        pixels: Uint8Array,
+        w: number,
+        h: number,
+        fmtByte: number
+      ) => {
+        ensureFallbackRecorder(w, h);
+        if (!fallbackCanvas || !fallbackCtx) return;
+        if (fallbackCanvas.width !== w || fallbackCanvas.height !== h) {
+          fallbackCanvas.width = w;
+          fallbackCanvas.height = h;
+          fallbackImageData = fallbackCtx.createImageData(w, h);
+        }
+        if (!fallbackImageData) {
+          fallbackImageData = fallbackCtx.createImageData(w, h);
+        }
+        const needed = w * h * 4;
+        const dst = fallbackImageData.data;
+        if (fmtByte === 1) {
+          if (pixels.byteOffset % 4 === 0 && dst.byteOffset % 4 === 0) {
+            const pixelCount = w * h;
+            const src32 = new Uint32Array(pixels.buffer, pixels.byteOffset, pixelCount);
+            const dst32 = new Uint32Array(dst.buffer, dst.byteOffset, pixelCount);
+            for (let i = 0; i < pixelCount; i += 1) {
+              const p = src32[i];
+              dst32[i] = ((p >> 16) & 0xff) | (p & 0x0000ff00) | ((p & 0xff) << 16) | 0xff000000;
+            }
+          } else {
+            for (let i = 0; i < needed; i += 4) {
+              dst[i] = pixels[i + 2];
+              dst[i + 1] = pixels[i + 1];
+              dst[i + 2] = pixels[i];
+              dst[i + 3] = 255;
+            }
+          }
+        } else {
+          dst.set(pixels.subarray(0, needed));
+        }
+        fallbackCtx.putImageData(fallbackImageData, 0, 0);
+        if (fallbackSupportsRequestFrame) {
+          fallbackTrack?.requestFrame?.();
+        }
+      };
 
       if (webCodecsProfile) {
         const targetVideoBps = computeTargetBitrate({
@@ -614,36 +781,102 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           });
         }
 
+        const defaultAudioDurUs = Math.max(1000, Math.round((2048 / audioSampleRate) * 1_000_000));
+
         videoEncoder = new VideoEncoder({
           output: (chunk, meta) => {
-            if (mp4Muxer) mp4Muxer.addVideoChunk(chunk, meta);
-            else if (webmMuxer) webmMuxer.addVideoChunk(chunk, meta);
+            if (webCodecsBroken) return;
+            try {
+              const data = new Uint8Array(chunk.byteLength);
+              chunk.copyTo(data);
+              const rawTs = Number.isFinite(chunk.timestamp) && chunk.timestamp >= 0 ? chunk.timestamp : 0;
+              const muxTs = rawTs > lastMuxedVideoTsUs ? rawTs : lastMuxedVideoTsUs + frameDurUs;
+              lastMuxedVideoTsUs = muxTs;
+              const rawDur = chunk.duration;
+              const safeDur =
+                typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0
+                  ? rawDur
+                  : frameDurUs;
+              if (meta?.decoderConfig) {
+                hasVideoDecoderConfig = true;
+              }
+              if (mp4Muxer) {
+                mp4Muxer.addVideoChunkRaw(data, chunk.type, muxTs, safeDur, meta);
+                muxedVideoChunkCount += 1;
+              } else if (webmMuxer) {
+                webmMuxer.addVideoChunkRaw(data, chunk.type, muxTs, meta);
+                muxedVideoChunkCount += 1;
+              }
+            } catch {
+              webCodecsBroken = true;
+            }
           },
           error: () => {
-            // Handled via state checks on subsequent frames
+            webCodecsBroken = true;
           },
         });
 
-        videoEncoder.configure({
-          codec: webCodecsProfile.videoCodec,
-          width: captureInfo.width,
-          height: captureInfo.height,
-          bitrate: targetVideoBps,
-          framerate: options.fps,
-          hardwareAcceleration: 'no-preference',
-          ...(webCodecsProfile.container === 'mp4'
-            ? ({ avc: { format: 'avc' } } as Partial<VideoEncoderConfig>)
-            : {}),
-        });
+        try {
+          videoEncoder.configure({
+            codec: webCodecsProfile.videoCodec,
+            width: captureInfo.width,
+            height: captureInfo.height,
+            bitrate: targetVideoBps,
+            framerate: options.fps,
+            latencyMode: 'realtime',
+            hardwareAcceleration: 'no-preference',
+            ...(webCodecsProfile.container === 'mp4'
+              ? ({ avc: { format: 'avc' } } as Partial<VideoEncoderConfig>)
+              : {}),
+          });
+        } catch {
+          try {
+            videoEncoder.configure({
+              codec: webCodecsProfile.videoCodec,
+              width: captureInfo.width,
+              height: captureInfo.height,
+              bitrate: targetVideoBps,
+              framerate: options.fps,
+              hardwareAcceleration: 'no-preference',
+              ...(webCodecsProfile.container === 'mp4'
+                ? ({ avc: { format: 'avc' } } as Partial<VideoEncoderConfig>)
+                : {}),
+            });
+          } catch {
+            webCodecsBroken = true;
+          }
+        }
 
-        if (webCodecsProfile.audioCodec && audioCtx && mixerGain && silentSink) {
+        if (!webCodecsBroken && webCodecsProfile.audioCodec && audioCtx && mixerGain && silentSink) {
           audioEncoder = new AudioEncoder({
             output: (chunk, meta) => {
-              if (mp4Muxer) mp4Muxer.addAudioChunk(chunk, meta);
-              else if (webmMuxer) webmMuxer.addAudioChunk(chunk, meta);
+              if (webCodecsBroken) return;
+              try {
+                const data = new Uint8Array(chunk.byteLength);
+                chunk.copyTo(data);
+                const rawTs =
+                  Number.isFinite(chunk.timestamp) && chunk.timestamp >= 0 ? chunk.timestamp : 0;
+                const muxTs =
+                  rawTs > lastMuxedAudioTsUs ? rawTs : lastMuxedAudioTsUs + defaultAudioDurUs;
+                lastMuxedAudioTsUs = muxTs;
+                const rawDur = chunk.duration;
+                const safeDur =
+                  typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0
+                    ? rawDur
+                    : defaultAudioDurUs;
+                if (mp4Muxer) {
+                  mp4Muxer.addAudioChunkRaw(data, chunk.type, muxTs, safeDur, meta);
+                  muxedAudioChunkCount += 1;
+                } else if (webmMuxer) {
+                  webmMuxer.addAudioChunkRaw(data, chunk.type, muxTs, meta);
+                  muxedAudioChunkCount += 1;
+                }
+              } catch {
+                // Ignore transient mux audio chunk error
+              }
             },
             error: () => {
-              // Ignore transient audio encode error
+              // Handled in finalizeSession if 0 audio chunks were muxed
             },
           });
           audioEncoder.configure({
@@ -653,8 +886,8 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             bitrate: targetAudioBps,
           });
 
-          let totalAudioFrames = 0;
           scriptProc = audioCtx.createScriptProcessor(2048, 2, 2);
+          scriptProcRef.current = scriptProc;
           scriptProc.onaudioprocess = (ev) => {
             if (
               !nativeSessionActiveRef.current ||
@@ -686,6 +919,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             });
             try {
               audioEncoder.encode(audioData);
+              encodedAudioChunksInput += 1;
             } catch {
               // Ignore
             } finally {
@@ -695,62 +929,12 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           mixerGain.connect(scriptProc);
           scriptProc.connect(silentSink);
         }
-      } else {
-        // Fallback: offscreen canvas + MediaRecorder
-        fallbackCanvas = document.createElement('canvas');
-        fallbackCanvas.width = captureInfo.width;
-        fallbackCanvas.height = captureInfo.height;
-        fallbackCtx = getCrisp2DContext(fallbackCanvas, { alpha: false });
-        if (fallbackCtx) {
-          fallbackImageData = fallbackCtx.createImageData(captureInfo.width, captureInfo.height);
-        }
-        fallbackStream = fallbackCanvas.captureStream(0);
-        fallbackTrack = fallbackStream.getVideoTracks()[0] as
-          | (MediaStreamTrack & { requestFrame?: () => void })
-          | undefined ?? null;
-        fallbackSupportsRequestFrame = Boolean(
-          fallbackTrack && typeof fallbackTrack.requestFrame === 'function'
-        );
-        if (!fallbackSupportsRequestFrame) {
-          fallbackStream.getTracks().forEach((t) => t.stop());
-          fallbackStream = fallbackCanvas.captureStream(options.fps);
-          fallbackTrack = fallbackStream.getVideoTracks()[0] as
-            | (MediaStreamTrack & { requestFrame?: () => void })
-            | undefined ?? null;
-        }
-        if (audioCtx && mixerGain) {
-          const dest = audioCtx.createMediaStreamDestination();
-          mixerGain.connect(dest);
-          dest.stream.getAudioTracks().forEach((t) => fallbackStream?.addTrack(t));
-        }
 
-        const targetVideoBps = computeTargetBitrate({
-          width: captureInfo.width,
-          height: captureInfo.height,
-          fps: options.fps,
-          quality,
-          codecKind: getCodecFamilyFromMimeOrId(outputMime),
-        });
-        try {
-          fallbackRecorder = new MediaRecorder(fallbackStream, {
-            videoBitsPerSecond: targetVideoBps,
-            ...(hasAnyAudio ? { audioBitsPerSecond: targetAudioBps } : {}),
-            ...(outputMime ? { mimeType: outputMime } : {}),
-          });
-        } catch {
-          fallbackRecorder = new MediaRecorder(fallbackStream);
+        if (webCodecsBroken) {
+          ensureFallbackRecorder(captureInfo.width, captureInfo.height);
         }
-        mediaRecorderRef.current = fallbackRecorder;
-        fallbackRecorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) {
-            chunksRef.current.push(ev.data);
-          }
-        };
-        fallbackStopPromise = new Promise<void>((resolve) => {
-          if (!fallbackRecorder) return resolve();
-          fallbackRecorder.onstop = () => resolve();
-        });
-        fallbackRecorder.start(1000);
+      } else {
+        ensureFallbackRecorder(captureInfo.width, captureInfo.height);
       }
 
       if (webcamRecorder) {
@@ -775,6 +959,81 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       let lastSeq = 0;
       let encodedFrameCount = 0;
       let finalizing = false;
+
+      const processCapturedFrameBytes = (bytes: Uint8Array): boolean => {
+        if (bytes.byteLength < 24) return false;
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const seq = dv.getUint32(0, true);
+        const w = dv.getUint32(4, true);
+        const h = dv.getUint32(8, true);
+        const tsLo = dv.getUint32(12, true);
+        const tsHi = dv.getUint32(16, true);
+        const tsUs = tsHi * 4294967296 + tsLo;
+        const fmtByte = bytes[20];
+        const isClosed = (bytes[21] & 1) !== 0;
+
+        if (isClosed) {
+          return true;
+        }
+
+        const needed = w * h * 4;
+        if (seq > lastSeq && w > 0 && h > 0 && bytes.byteLength >= 24 + needed) {
+          lastSeq = seq;
+          const pixels = bytes.subarray(24, 24 + needed);
+
+          // Keep one latest-frame snapshot in case WebCodecs fails cleanly mid-session or on instant stop
+          if (!latestFrameSnapshot || latestFrameSnapshot.pixels.byteLength !== needed) {
+            latestFrameSnapshot = { w, h, fmtByte, pixels: new Uint8Array(needed) };
+          } else {
+            latestFrameSnapshot.w = w;
+            latestFrameSnapshot.h = h;
+            latestFrameSnapshot.fmtByte = fmtByte;
+          }
+          latestFrameSnapshot.pixels.set(pixels);
+
+          if (firstVideoTsUs === null) {
+            firstVideoTsUs = tsUs;
+            firstVideoPerfMs = Math.max(
+              0,
+              performance.now() - startTimeRef.current - pausedAccumRef.current
+            );
+          }
+          const relVideoTsUs = Math.max(0, tsUs - firstVideoTsUs);
+
+          if (!webCodecsBroken && videoEncoder && videoEncoder.state === 'configured') {
+            if (videoEncoder.encodeQueueSize < 8) {
+              const safeVideoTsUs =
+                relVideoTsUs > lastEncodedVideoTsUs
+                  ? relVideoTsUs
+                  : lastEncodedVideoTsUs + frameDurUs;
+              lastEncodedVideoTsUs = safeVideoTsUs;
+              let vf: VideoFrame | null = null;
+              try {
+                vf = new VideoFrame(pixels, {
+                  format: fmtByte === 1 ? 'BGRA' : 'RGBA',
+                  codedWidth: w,
+                  codedHeight: h,
+                  timestamp: safeVideoTsUs,
+                  duration: frameDurUs,
+                });
+                const isKey = encodedFrameCount % (options.fps * 2) === 0;
+                videoEncoder.encode(vf, { keyFrame: isKey });
+                encodedFrameCount += 1;
+              } catch {
+                webCodecsBroken = true;
+                paintRawFrameToFallbackCanvas(pixels, w, h, fmtByte);
+                encodedFrameCount += 1;
+              } finally {
+                vf?.close();
+              }
+            }
+          } else {
+            paintRawFrameToFallbackCanvas(pixels, w, h, fmtByte);
+            encodedFrameCount += 1;
+          }
+        }
+        return false;
+      };
 
       const finalizeSession = async () => {
         if (finalizing) return;
@@ -801,6 +1060,21 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           timerRef.current = null;
         }
 
+        // Wait briefly for any in-flight frame poll to settle and ensure at least 1 frame on ultra-short recordings
+        if (frameInFlight) {
+          for (let i = 0; i < 8 && frameInFlight; i += 1) {
+            await new Promise((r) => window.setTimeout(r, 15));
+          }
+        }
+        if (!isCancellingRef.current && lastSeq === 0 && kadrDesktop.pollNativeCaptureFrame) {
+          try {
+            const raw = await kadrDesktop.pollNativeCaptureFrame(lastSeq);
+            processCapturedFrameBytes(toUint8Array(raw));
+          } catch {
+            // ignore
+          }
+        }
+
         if (scriptProc) {
           try {
             scriptProc.disconnect();
@@ -808,6 +1082,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             // ignore
           }
           scriptProc = null;
+          scriptProcRef.current = null;
         }
 
         await kadrDesktop.stopNativeCapture?.().catch(() => {});
@@ -834,7 +1109,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         let outputBlob: Blob | null = null;
         let finalMime = outputMime;
 
-        if (webCodecsProfile && (mp4Muxer || webmMuxer)) {
+        if (!wasCancelled && webCodecsProfile && !webCodecsBroken && (mp4Muxer || webmMuxer)) {
           try {
             if (videoEncoder && videoEncoder.state === 'configured') {
               await videoEncoder.flush();
@@ -842,6 +1117,34 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             }
           } catch {
             // ignore flush error
+          }
+          // Guarantee MP4 audio track receives at least 1 silent AAC frame with decoderConfig when audio was declared
+          if (
+            mp4Muxer &&
+            webCodecsProfile.audioCodec &&
+            audioEncoder &&
+            audioEncoder.state === 'configured' &&
+            encodedAudioChunksInput === 0
+          ) {
+            try {
+              const silentSamples = 1024;
+              const silentData = new AudioData({
+                format: 'f32-planar',
+                sampleRate: audioSampleRate,
+                numberOfFrames: silentSamples,
+                numberOfChannels: 2,
+                timestamp: 0,
+                data: new Float32Array(silentSamples * 2),
+              });
+              try {
+                audioEncoder.encode(silentData);
+                encodedAudioChunksInput += 1;
+              } finally {
+                silentData.close();
+              }
+            } catch {
+              // ignore silent seed error
+            }
           }
           try {
             if (audioEncoder && audioEncoder.state === 'configured') {
@@ -851,16 +1154,19 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           } catch {
             // ignore flush error
           }
+
           try {
-            if (mp4Muxer) {
+            const mp4AudioReady =
+              !webCodecsProfile.audioCodec || muxedAudioChunkCount > 0;
+            if (mp4Muxer && muxedVideoChunkCount > 0 && hasVideoDecoderConfig && mp4AudioReady) {
               mp4Muxer.finalize();
-              if (encodedFrameCount > 0) {
+              if (mp4Muxer.target.buffer.byteLength > 0) {
                 outputBlob = new Blob([mp4Muxer.target.buffer], { type: 'video/mp4' });
                 finalMime = 'video/mp4';
               }
-            } else if (webmMuxer) {
+            } else if (webmMuxer && muxedVideoChunkCount > 0) {
               webmMuxer.finalize();
-              if (encodedFrameCount > 0) {
+              if (webmMuxer.target.buffer.byteLength > 0) {
                 outputBlob = new Blob([webmMuxer.target.buffer], { type: 'video/webm' });
                 finalMime = 'video/webm';
               }
@@ -868,8 +1174,53 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           } catch {
             outputBlob = null;
           }
-        } else if (fallbackRecorder) {
+        } else {
+          try {
+            if (videoEncoder && videoEncoder.state === 'configured') {
+              videoEncoder.close();
+            }
+          } catch {
+            // ignore
+          }
+          try {
+            if (audioEncoder && audioEncoder.state === 'configured') {
+              audioEncoder.close();
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        // Last-resort recovery: if WebCodecs produced no usable output, synthesize from MediaRecorder + latest frame
+        if (!wasCancelled && (!outputBlob || outputBlob.size === 0) && !fallbackRecorder && latestFrameSnapshot) {
+          try {
+            paintRawFrameToFallbackCanvas(
+              latestFrameSnapshot.pixels,
+              latestFrameSnapshot.w,
+              latestFrameSnapshot.h,
+              latestFrameSnapshot.fmtByte
+            );
+            await new Promise((r) => window.setTimeout(r, 180));
+            if (latestFrameSnapshot) {
+              paintRawFrameToFallbackCanvas(
+                latestFrameSnapshot.pixels,
+                latestFrameSnapshot.w,
+                latestFrameSnapshot.h,
+                latestFrameSnapshot.fmtByte
+              );
+            }
+          } catch {
+            // ignore recovery error
+          }
+        }
+
+        if ((!outputBlob || outputBlob.size === 0) && fallbackRecorder) {
           if (fallbackRecorder.state !== 'inactive') {
+            try {
+              fallbackRecorder.requestData?.();
+            } catch {
+              // ignore
+            }
             try {
               fallbackRecorder.stop();
             } catch {
@@ -883,10 +1234,19 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             ]);
           }
           fallbackStream?.getTracks().forEach((t) => t.stop());
-          finalMime = fallbackRecorder.mimeType || outputMime || 'video/webm';
-          if (chunksRef.current.length > 0) {
+          finalMime = fallbackRecorder.mimeType || fallbackMime || 'video/webm';
+          if (!wasCancelled && chunksRef.current.length > 0) {
             outputBlob = new Blob(chunksRef.current, { type: finalMime });
           }
+        } else if (fallbackRecorder) {
+          if (fallbackRecorder.state !== 'inactive') {
+            try {
+              fallbackRecorder.stop();
+            } catch {
+              // ignore
+            }
+          }
+          fallbackStream?.getTracks().forEach((t) => t.stop());
         }
 
         mediaRecorderRef.current = null;
@@ -894,8 +1254,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         setIsRecording(false);
         setIsPaused(false);
 
-        if (wasCancelled || !outputBlob || outputBlob.size === 0) {
+        if (wasCancelled) {
           setElapsedSeconds(0);
+          return;
+        }
+
+        if (!outputBlob || outputBlob.size === 0) {
+          setElapsedSeconds(0);
+          onNotice('error', 'fileDecodeError');
           return;
         }
 
@@ -929,6 +1295,34 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           };
         }
 
+        const recordedCursorTrack: CursorPoint[] = [];
+        const videoOriginUs = firstVideoTsUs;
+        const fallbackOriginMs = firstVideoPerfMs ?? 0;
+        for (const sample of rawCursorSamples) {
+          let sec: number;
+          if (videoOriginUs !== null && sample.timeUs !== null) {
+            sec = Math.max(0, (sample.timeUs - videoOriginUs) / 1_000_000);
+          } else {
+            sec = Math.max(0, (sample.fallbackMs - fallbackOriginMs) / 1000);
+          }
+          const roundedSec = Number(sec.toFixed(3));
+          const last = recordedCursorTrack[recordedCursorTrack.length - 1];
+          if (last && roundedSec <= last.time) {
+            last.x = sample.x;
+            last.y = sample.y;
+            if (sample.isClick) {
+              last.isClick = true;
+            }
+            continue;
+          }
+          recordedCursorTrack.push({
+            time: roundedSec,
+            x: sample.x,
+            y: sample.y,
+            ...(sample.isClick ? { isClick: true } : {}),
+          });
+        }
+
         const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
         onComplete(
           {
@@ -943,6 +1337,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             capturedQuality: quality,
             capturedFps: options.fps,
             clickSoundBakedIn: Boolean(hasSysAudio && liveClickSoundPlayed),
+            cursorBakedIn: !wantSeparateCustomCursor,
           },
           recordedWebcam
         );
@@ -951,70 +1346,18 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
 
       nativeStopFnRef.current = finalizeSession;
 
-      const pollIntervalMs = Math.max(4, Math.floor(1000 / (options.fps * 1.35)));
+      const targetFrameIntervalMs = Math.max(4, 1000 / Math.max(15, options.fps));
       const tickFrameLoop = async () => {
         if (frameLoopStopped || !nativeSessionActiveRef.current) return;
+        const loopStarted = performance.now();
         if (!nativePausedRef.current && !frameInFlight) {
           frameInFlight = true;
           try {
             const raw = await kadrDesktop.pollNativeCaptureFrame!(lastSeq);
-            const bytes = toUint8Array(raw);
-            if (bytes.byteLength >= 24) {
-              const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-              const seq = dv.getUint32(0, true);
-              const w = dv.getUint32(4, true);
-              const h = dv.getUint32(8, true);
-              const tsLo = dv.getUint32(12, true);
-              const tsHi = dv.getUint32(16, true);
-              const tsUs = tsHi * 4294967296 + tsLo;
-              const fmtByte = bytes[20];
-              const isClosed = (bytes[21] & 1) !== 0;
-
-              if (isClosed) {
-                void finalizeSession();
-                return;
-              }
-
-              const needed = w * h * 4;
-              if (seq > lastSeq && w > 0 && h > 0 && bytes.byteLength >= 24 + needed) {
-                lastSeq = seq;
-                const pixels = bytes.subarray(24, 24 + needed);
-
-                if (videoEncoder && videoEncoder.state === 'configured') {
-                  if (videoEncoder.encodeQueueSize < 8) {
-                    const vf = new VideoFrame(pixels, {
-                      format: fmtByte === 1 ? 'BGRA' : 'RGBA',
-                      codedWidth: w,
-                      codedHeight: h,
-                      timestamp: tsUs,
-                    });
-                    try {
-                      const isKey = encodedFrameCount % (options.fps * 2) === 0;
-                      videoEncoder.encode(vf, { keyFrame: isKey });
-                      encodedFrameCount += 1;
-                    } finally {
-                      vf.close();
-                    }
-                  }
-                } else if (fallbackCtx && fallbackImageData) {
-                  const dst = fallbackImageData.data;
-                  if (fmtByte === 1) {
-                    for (let i = 0; i < needed; i += 4) {
-                      dst[i] = pixels[i + 2];
-                      dst[i + 1] = pixels[i + 1];
-                      dst[i + 2] = pixels[i];
-                      dst[i + 3] = 255;
-                    }
-                  } else {
-                    dst.set(pixels);
-                  }
-                  fallbackCtx.putImageData(fallbackImageData, 0, 0);
-                  if (fallbackSupportsRequestFrame) {
-                    fallbackTrack?.requestFrame?.();
-                  }
-                  encodedFrameCount += 1;
-                }
-              }
+            const shouldStop = processCapturedFrameBytes(toUint8Array(raw));
+            if (shouldStop) {
+              void finalizeSession();
+              return;
             }
           } catch {
             // Ignore transient frame poll error
@@ -1024,7 +1367,9 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }
 
         if (!frameLoopStopped) {
-          framePollTimer = window.setTimeout(tickFrameLoop, pollIntervalMs);
+          const elapsedMs = performance.now() - loopStarted;
+          const nextDelayMs = Math.max(1, Math.round(targetFrameIntervalMs - elapsedMs));
+          framePollTimer = window.setTimeout(tickFrameLoop, nextDelayMs);
         }
       };
 
@@ -1377,8 +1722,14 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         setIsRecording(false);
         setIsPaused(false);
 
-        if (wasCancelled || chunksRef.current.length === 0) {
+        if (wasCancelled) {
           setElapsedSeconds(0);
+          return;
+        }
+
+        if (chunksRef.current.length === 0) {
+          setElapsedSeconds(0);
+          onNotice('error', 'fileDecodeError');
           return;
         }
 
@@ -1402,7 +1753,18 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           }
         }
 
-        const probed = await probeVideoMetadata(url, Math.max(1, elapsedSecondsRef.current));
+        let probed: { width: number; height: number; duration: number; hasAudio: boolean };
+        try {
+          probed = await probeVideoMetadata(url, Math.max(1, elapsedSecondsRef.current));
+        } catch {
+          const fallbackBounds = getPhysicalDisplayBounds();
+          probed = {
+            width: Number(trackSettings?.width) || fallbackBounds.physicalWidth,
+            height: Number(trackSettings?.height) || fallbackBounds.physicalHeight,
+            duration: Math.max(1, elapsedSecondsRef.current),
+            hasAudio: hasAnyAudio,
+          };
+        }
         const ext = mime.includes('mp4') ? 'mp4' : 'webm';
         onComplete(
           {
@@ -1417,6 +1779,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             capturedQuality: quality,
             capturedFps: options.fps,
             clickSoundBakedIn: Boolean(hasSysAudio && liveClickSoundPlayed),
+            cursorBakedIn: true,
           },
           recordedWebcam
         );
@@ -1578,42 +1941,65 @@ export async function probeVideoMetadata(
     v.playsInline = true;
     v.src = url;
 
+    let settled = false;
+    let probeTimeoutId: number | null = null;
+
     const cleanup = () => {
+      if (probeTimeoutId !== null) {
+        window.clearTimeout(probeTimeoutId);
+        probeTimeoutId = null;
+      }
       v.onloadedmetadata = null;
       v.onerror = null;
       v.ontimeupdate = null;
     };
 
+    const checkAudio = () => {
+      const anyVid = v as HTMLVideoElement & {
+        mozHasAudio?: boolean;
+        webkitAudioDecodedByteCount?: number;
+        audioTracks?: { length: number };
+      };
+      if (typeof anyVid.mozHasAudio === 'boolean') return anyVid.mozHasAudio;
+      if (typeof anyVid.audioTracks?.length === 'number') return anyVid.audioTracks.length > 0;
+      if (typeof anyVid.webkitAudioDecodedByteCount === 'number' && anyVid.webkitAudioDecodedByteCount > 0) {
+        return true;
+      }
+      return true;
+    };
+
+    probeTimeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const width = v.videoWidth || 1280;
+      const height = v.videoHeight || 720;
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : fallbackDuration;
+      cleanup();
+      resolve({ width, height, duration: dur, hasAudio: checkAudio() });
+    }, 4000);
+
     v.onerror = () => {
+      if (settled) return;
+      settled = true;
       cleanup();
       reject(new Error('VIDEO_DECODE_ERROR'));
     };
 
     v.onloadedmetadata = () => {
+      if (settled) return;
       const width = v.videoWidth || 1280;
       const height = v.videoHeight || 720;
 
-      const checkAudio = () => {
-        const anyVid = v as HTMLVideoElement & {
-          mozHasAudio?: boolean;
-          webkitAudioDecodedByteCount?: number;
-          audioTracks?: { length: number };
-        };
-        if (typeof anyVid.mozHasAudio === 'boolean') return anyVid.mozHasAudio;
-        if (typeof anyVid.audioTracks?.length === 'number') return anyVid.audioTracks.length > 0;
-        if (typeof anyVid.webkitAudioDecodedByteCount === 'number' && anyVid.webkitAudioDecodedByteCount > 0) {
-          return true;
-        }
-        return true;
-      };
-
       if (Number.isFinite(v.duration) && v.duration > 0) {
+        settled = true;
         const dur = v.duration;
         cleanup();
         resolve({ width, height, duration: dur, hasAudio: checkAudio() });
       } else {
         v.currentTime = 1e10;
         v.ontimeupdate = () => {
+          if (settled) return;
+          settled = true;
           v.ontimeupdate = null;
           const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : fallbackDuration;
           v.currentTime = 0;

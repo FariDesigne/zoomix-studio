@@ -57,7 +57,27 @@ struct FrameSlot {
     timestamp_us: u64,
     pixel_format: u8, // 0 = RGBA, 1 = BGRA
     closed: bool,
-    pixels: Vec<u8>,
+    packet: Vec<u8>,
+}
+
+#[inline]
+fn write_frame_header(
+    buf: &mut [u8],
+    seq: u32,
+    width: u32,
+    height: u32,
+    ts_us: u64,
+    fmt: u8,
+    flags: u8,
+) {
+    buf[0..4].copy_from_slice(&seq.to_le_bytes());
+    buf[4..8].copy_from_slice(&width.to_le_bytes());
+    buf[8..12].copy_from_slice(&height.to_le_bytes());
+    buf[12..20].copy_from_slice(&ts_us.to_le_bytes());
+    buf[20] = fmt;
+    buf[21] = flags;
+    buf[22] = 0;
+    buf[23] = 0;
 }
 
 #[derive(Default)]
@@ -156,6 +176,11 @@ impl NativeCaptureState {
         }
     }
 
+    pub fn elapsed_active_us(&self) -> Option<u64> {
+        let g = self.timing.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().map(|t| t.elapsed_active_us())
+    }
+
     pub fn stop(&self) {
         let taken = {
             let mut g = self.handles.lock().unwrap_or_else(|e| e.into_inner());
@@ -189,34 +214,27 @@ impl NativeCaptureState {
     }
 
     pub fn poll_frame(&self, last_seq: u32) -> Vec<u8> {
-        let slot = self.frame_slot.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.frame_slot.lock().unwrap_or_else(|e| e.into_inner());
         if slot.closed {
-            let mut out = Vec::with_capacity(24);
-            out.extend_from_slice(&(slot.seq.max(last_seq as u64 + 1) as u32).to_le_bytes());
-            out.extend_from_slice(&slot.width.to_le_bytes());
-            out.extend_from_slice(&slot.height.to_le_bytes());
-            out.extend_from_slice(&slot.timestamp_us.to_le_bytes());
-            out.push(slot.pixel_format);
-            out.push(1); // bit 0 = closed
-            out.push(0);
-            out.push(0);
+            let mut out = vec![0u8; 24];
+            write_frame_header(
+                &mut out,
+                slot.seq.max(last_seq as u64 + 1) as u32,
+                slot.width,
+                slot.height,
+                slot.timestamp_us,
+                slot.pixel_format,
+                1, // bit 0 = closed
+            );
             return out;
         }
-        if self.paused.load(Ordering::SeqCst) || slot.pixels.is_empty() || slot.seq <= (last_seq as u64)
+        if self.paused.load(Ordering::SeqCst)
+            || slot.packet.len() <= 24
+            || slot.seq <= (last_seq as u64)
         {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(24 + slot.pixels.len());
-        out.extend_from_slice(&(slot.seq as u32).to_le_bytes());
-        out.extend_from_slice(&slot.width.to_le_bytes());
-        out.extend_from_slice(&slot.height.to_le_bytes());
-        out.extend_from_slice(&slot.timestamp_us.to_le_bytes());
-        out.push(slot.pixel_format);
-        out.push(0);
-        out.push(0);
-        out.push(0);
-        out.extend_from_slice(&slot.pixels);
-        out
+        std::mem::take(&mut slot.packet)
     }
 
     pub fn poll_audio(&self) -> Vec<u8> {
@@ -891,23 +909,16 @@ mod win_impl {
             let out_w = self.flags.out_w as usize;
             let out_h = self.flags.out_h as usize;
 
+            let total_len = 24 + out_w * out_h * 4;
+            self.scratch_out.resize(total_len, 0);
             if crop_w == out_w && crop_h == out_h {
-                let mut slot = self.flags.frame_slot.lock().unwrap_or_else(|e| e.into_inner());
-                slot.width = out_w as u32;
-                slot.height = out_h as u32;
-                slot.timestamp_us = ts_us;
-                slot.pixel_format = 1; // BGRA
-                slot.closed = false;
-                slot.seq = slot.seq.saturating_add(1);
-                slot.pixels.resize(out_w * out_h * 4, 0);
-                slot.pixels.copy_from_slice(crop_buf_ptr);
+                self.scratch_out[24..].copy_from_slice(crop_buf_ptr);
             } else {
                 // Fast box/nearest resample into fixed output dimensions (even-aligned)
-                self.scratch_out.resize(out_w * out_h * 4, 0);
                 for dy in 0..out_h {
                     let sy = (dy * crop_h) / out_h;
                     let src_row_off = sy * crop_w * 4;
-                    let dst_row_off = dy * out_w * 4;
+                    let dst_row_off = 24 + dy * out_w * 4;
                     for dx in 0..out_w {
                         let sx = (dx * crop_w) / out_w;
                         let s_idx = src_row_off + sx * 4;
@@ -916,6 +927,9 @@ mod win_impl {
                             .copy_from_slice(&crop_buf_ptr[s_idx..s_idx + 4]);
                     }
                 }
+            }
+
+            {
                 let mut slot = self.flags.frame_slot.lock().unwrap_or_else(|e| e.into_inner());
                 slot.width = out_w as u32;
                 slot.height = out_h as u32;
@@ -923,7 +937,17 @@ mod win_impl {
                 slot.pixel_format = 1; // BGRA
                 slot.closed = false;
                 slot.seq = slot.seq.saturating_add(1);
-                std::mem::swap(&mut slot.pixels, &mut self.scratch_out);
+                let seq_u32 = slot.seq as u32;
+                write_frame_header(
+                    &mut self.scratch_out,
+                    seq_u32,
+                    out_w as u32,
+                    out_h as u32,
+                    ts_us,
+                    1,
+                    0,
+                );
+                std::mem::swap(&mut slot.packet, &mut self.scratch_out);
             }
 
             self.last_push_us = ts_us;
@@ -947,7 +971,7 @@ mod win_impl {
             let mut slot = state.frame_slot.lock().unwrap_or_else(|e| e.into_inner());
             slot.seq = 0;
             slot.closed = false;
-            slot.pixels.clear();
+            slot.packet.clear();
         }
         {
             let mut audio = state.audio_slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -1295,7 +1319,7 @@ mod mac_impl {
             let mut slot = state.frame_slot.lock().unwrap_or_else(|e| e.into_inner());
             slot.seq = 0;
             slot.closed = false;
-            slot.pixels.clear();
+            slot.packet.clear();
         }
 
         let stop_flag = Arc::new(AtomicBool::new(false));
@@ -1412,6 +1436,9 @@ mod mac_impl {
                             image::imageops::resize(&img, out_w, out_h, FilterType::Triangle)
                         };
                         let raw = final_img.into_raw();
+                        let mut pkt = Vec::with_capacity(24 + raw.len());
+                        pkt.resize(24, 0);
+                        pkt.extend_from_slice(&raw);
                         let mut slot = frame_slot.lock().unwrap_or_else(|e| e.into_inner());
                         slot.width = out_w;
                         slot.height = out_h;
@@ -1419,7 +1446,9 @@ mod mac_impl {
                         slot.pixel_format = 0; // RGBA
                         slot.closed = false;
                         slot.seq = slot.seq.saturating_add(1);
-                        slot.pixels = raw;
+                        let seq_u32 = slot.seq as u32;
+                        write_frame_header(&mut pkt, seq_u32, out_w, out_h, ts_us, 0, 0);
+                        slot.packet = pkt;
                     } else if !is_screen {
                         missing_ticks = missing_ticks.saturating_add(1);
                         if missing_ticks >= 20 {

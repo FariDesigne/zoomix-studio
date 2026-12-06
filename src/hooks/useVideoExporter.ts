@@ -829,7 +829,8 @@ export function useVideoExporter() {
                 mediaOverlays,
                 mediaOverlayDrawables: exportOverlayDrawables,
                 showFocusGuide: false,
-                showCustomCursorArrow: false,
+                showCustomCursorArrow:
+                  source.origin === 'recorded' && source.cursorBakedIn === false,
               });
             }
 
@@ -1077,7 +1078,8 @@ export function useVideoExporter() {
               mediaOverlays,
               mediaOverlayDrawables: exportOverlayDrawables,
               showFocusGuide: false,
-              showCustomCursorArrow: false,
+              showCustomCursorArrow:
+                source.origin === 'recorded' && source.cursorBakedIn === false,
             });
           }
           if (!isPro) drawTrialWatermark(exportCtx, outW, outH);
