@@ -354,7 +354,7 @@ export const CursorStudioPanel: React.FC<CursorStudioPanelProps> = ({
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => onUpdateCursor({ cursorSize: 2.0 })}
+                  onClick={() => onUpdateCursor({ cursorSize: 1.2 })}
                   className="text-[11px] text-[#3B5BDB] hover:text-[#2F4BC4] dark:text-[#4F6EF7] dark:hover:text-[#7A93FA] transition-colors cursor-pointer"
                 >
                   {t.cursorSizeReset}

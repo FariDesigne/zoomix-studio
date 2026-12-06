@@ -84,6 +84,9 @@ fn write_frame_header(
 struct AudioSlot {
     sample_rate: u32,
     channels: u32,
+    chunk_start_ts_us: u64,
+    has_start_ts: bool,
+    last_end_ts_us: Option<u64>,
     samples: Vec<f32>,
 }
 
@@ -244,12 +247,15 @@ impl NativeCaptureState {
         }
         let sr = audio.sample_rate;
         let ch = audio.channels;
+        let start_ts_us = audio.chunk_start_ts_us;
+        audio.has_start_ts = false;
         let samples = std::mem::take(&mut audio.samples);
         drop(audio);
 
-        let mut out = Vec::with_capacity(8 + samples.len() * 4);
+        let mut out = Vec::with_capacity(16 + samples.len() * 4);
         out.extend_from_slice(&sr.to_le_bytes());
         out.extend_from_slice(&ch.to_le_bytes());
+        out.extend_from_slice(&start_ts_us.to_le_bytes());
         for s in samples {
             out.extend_from_slice(&s.to_le_bytes());
         }
@@ -302,6 +308,7 @@ fn encode_rgb_to_jpeg_data_url(rgb: &[u8], w: u32, h: u32) -> String {
 
 fn start_system_audio_loopback(
     audio_slot: Arc<Mutex<AudioSlot>>,
+    timing: Arc<Mutex<Option<SessionTiming>>>,
     paused: Arc<AtomicBool>,
     stop_flag: Arc<AtomicBool>,
 ) -> bool {
@@ -322,6 +329,9 @@ fn start_system_audio_loopback(
         let mut g = audio_slot.lock().unwrap_or_else(|e| e.into_inner());
         g.sample_rate = sample_rate;
         g.channels = channels;
+        g.chunk_start_ts_us = 0;
+        g.has_start_ts = false;
+        g.last_end_ts_us = None;
         g.samples.clear();
     }
 
@@ -329,18 +339,65 @@ fn start_system_audio_loopback(
 
     fn push_audio_samples(
         dst: &Arc<Mutex<AudioSlot>>,
+        timing: &Arc<Mutex<Option<SessionTiming>>>,
         paused: &AtomicBool,
         max_samples: usize,
+        sample_rate: u32,
+        channels: u32,
         chunk: &[f32],
     ) {
         if paused.load(Ordering::Relaxed) || chunk.is_empty() {
             return;
         }
+        let now_us = {
+            let t = timing.lock().unwrap_or_else(|e| e.into_inner());
+            match *t {
+                Some(ref tm) => tm.elapsed_active_us(),
+                None => 0,
+            }
+        };
+        let ch_usize = (channels as usize).max(1);
+        let frames = (chunk.len() / ch_usize) as u64;
+        let dur_us = (frames.saturating_mul(1_000_000)) / (sample_rate as u64).max(1);
+        let cb_start_us = now_us.saturating_sub(dur_us);
+
         let mut g = dst.lock().unwrap_or_else(|e| e.into_inner());
+        let effective_start_us = if let Some(prev_end) = g.last_end_ts_us {
+            if cb_start_us > prev_end.saturating_add(45_000) {
+                cb_start_us
+            } else {
+                prev_end
+            }
+        } else {
+            cb_start_us
+        };
+        let effective_end_us = effective_start_us.saturating_add(dur_us);
+
+        if g.samples.is_empty() || !g.has_start_ts {
+            g.chunk_start_ts_us = effective_start_us;
+            g.has_start_ts = true;
+        } else {
+            let prev_end = g.last_end_ts_us.unwrap_or(effective_start_us);
+            if effective_start_us > prev_end.saturating_add(45_000) {
+                let gap_us = effective_start_us.saturating_sub(prev_end);
+                let gap_frames = ((gap_us.saturating_mul(sample_rate as u64)) / 1_000_000) as usize;
+                let gap_samples = gap_frames.saturating_mul(ch_usize);
+                if gap_samples > 0 && g.samples.len() + gap_samples <= max_samples {
+                    g.samples.resize(g.samples.len() + gap_samples, 0.0);
+                }
+            }
+        }
+        g.last_end_ts_us = Some(effective_end_us);
+
         if g.samples.len() + chunk.len() > max_samples {
             let overflow = (g.samples.len() + chunk.len()) - max_samples;
-            let drain_n = overflow.min(g.samples.len());
+            let overflow_frames = (overflow + ch_usize - 1) / ch_usize;
+            let drain_n = overflow_frames.saturating_mul(ch_usize).min(g.samples.len());
             g.samples.drain(..drain_n);
+            let drained_frames = (drain_n / ch_usize) as u64;
+            let drained_us =
+                (drained_frames.saturating_mul(1_000_000)) / (sample_rate as u64).max(1);
+            g.chunk_start_ts_us = g.chunk_start_ts_us.saturating_add(drained_us);
         }
         g.samples.extend_from_slice(chunk);
     }
@@ -349,13 +406,22 @@ fn start_system_audio_loopback(
         let max_samples = (sample_rate as usize) * (channels as usize) * 2;
         let err_fn = |_err: cpal::StreamError| {};
         let audio_slot_cb = audio_slot.clone();
+        let timing_cb = timing.clone();
         let paused_cb = paused.clone();
 
         let stream_res = match sample_format {
             cpal::SampleFormat::F32 => output_dev.build_input_stream(
                 &stream_cfg,
                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    push_audio_samples(&audio_slot_cb, &paused_cb, max_samples, data);
+                    push_audio_samples(
+                        &audio_slot_cb,
+                        &timing_cb,
+                        &paused_cb,
+                        max_samples,
+                        sample_rate,
+                        channels,
+                        data,
+                    );
                 },
                 err_fn,
                 None,
@@ -364,7 +430,33 @@ fn start_system_audio_loopback(
                 &stream_cfg,
                 move |data: &[i16], _: &cpal::InputCallbackInfo| {
                     let converted: Vec<f32> = data.iter().map(|&s| (s as f32) / 32768.0).collect();
-                    push_audio_samples(&audio_slot_cb, &paused_cb, max_samples, &converted);
+                    push_audio_samples(
+                        &audio_slot_cb,
+                        &timing_cb,
+                        &paused_cb,
+                        max_samples,
+                        sample_rate,
+                        channels,
+                        &converted,
+                    );
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::I32 => output_dev.build_input_stream(
+                &stream_cfg,
+                move |data: &[i32], _: &cpal::InputCallbackInfo| {
+                    let converted: Vec<f32> =
+                        data.iter().map(|&s| (s as f32) / 2_147_483_648.0).collect();
+                    push_audio_samples(
+                        &audio_slot_cb,
+                        &timing_cb,
+                        &paused_cb,
+                        max_samples,
+                        sample_rate,
+                        channels,
+                        &converted,
+                    );
                 },
                 err_fn,
                 None,
@@ -374,7 +466,15 @@ fn start_system_audio_loopback(
                 move |data: &[u16], _: &cpal::InputCallbackInfo| {
                     let converted: Vec<f32> =
                         data.iter().map(|&s| ((s as f32) - 32768.0) / 32768.0).collect();
-                    push_audio_samples(&audio_slot_cb, &paused_cb, max_samples, &converted);
+                    push_audio_samples(
+                        &audio_slot_cb,
+                        &timing_cb,
+                        &paused_cb,
+                        max_samples,
+                        sample_rate,
+                        channels,
+                        &converted,
+                    );
                 },
                 err_fn,
                 None,
@@ -845,86 +945,114 @@ mod win_impl {
             }
             let raw_stride = raw.len() / src_h;
 
-            self.scratch_tight.resize(expected_tight, 0);
-            if raw_stride == row_bytes {
-                self.scratch_tight.copy_from_slice(&raw[..expected_tight]);
-            } else {
-                for y in 0..src_h {
-                    let s_off = y * raw_stride;
-                    let d_off = y * row_bytes;
-                    self.scratch_tight[d_off..d_off + row_bytes]
-                        .copy_from_slice(&raw[s_off..s_off + row_bytes]);
-                }
-            }
-
-            let (crop_buf_ptr, crop_w, crop_h): (&[u8], usize, usize) =
-                if self.flags.crop_window_popups && self.flags.target_hwnd_raw != 0 {
-                    let hwnd = self.flags.target_hwnd_raw as HWND;
-                    let mon_rc = self.flags.crop_monitor_rect.unwrap_or(RECT {
-                        left: 0,
-                        top: 0,
-                        right: src_w as i32,
-                        bottom: src_h as i32,
-                    });
-                    if let Some(w_rc) = get_window_physical_rect(hwnd) {
-                        let cw = ((w_rc.right - w_rc.left).max(2) as usize).min(src_w);
-                        let ch = ((w_rc.bottom - w_rc.top).max(2) as usize).min(src_h);
-                        let rel_x = (w_rc.left - mon_rc.left).clamp(0, (src_w - cw) as i32) as usize;
-                        let rel_y = (w_rc.top - mon_rc.top).clamp(0, (src_h - ch) as i32) as usize;
-
-                        {
-                            let mut b = self.flags.bounds.lock().unwrap_or_else(|e| e.into_inner());
-                            b.active = true;
-                            b.origin_x = (mon_rc.left + rel_x as i32) as f64;
-                            b.origin_y = (mon_rc.top + rel_y as i32) as f64;
-                            b.width = cw as f64;
-                            b.height = ch as f64;
-                        }
-
-                        self.scratch_crop.resize(cw * ch * 4, 0);
-                        for y in 0..ch {
-                            let s_off = ((rel_y + y) * src_w + rel_x) * 4;
-                            let d_off = y * cw * 4;
-                            self.scratch_crop[d_off..d_off + cw * 4]
-                                .copy_from_slice(&self.scratch_tight[s_off..s_off + cw * 4]);
-                        }
-                        (&self.scratch_crop, cw, ch)
-                    } else {
-                        (&self.scratch_tight, src_w, src_h)
-                    }
-                } else {
-                    if self.flags.target_hwnd_raw != 0 {
-                        if let Some(w_rc) = get_window_physical_rect(self.flags.target_hwnd_raw as HWND) {
-                            let mut b = self.flags.bounds.lock().unwrap_or_else(|e| e.into_inner());
-                            b.active = true;
-                            b.origin_x = w_rc.left as f64;
-                            b.origin_y = w_rc.top as f64;
-                            b.width = (w_rc.right - w_rc.left).max(1) as f64;
-                            b.height = (w_rc.bottom - w_rc.top).max(1) as f64;
-                        }
-                    }
-                    (&self.scratch_tight, src_w, src_h)
-                };
-
             let out_w = self.flags.out_w as usize;
             let out_h = self.flags.out_h as usize;
-
             let total_len = 24 + out_w * out_h * 4;
-            self.scratch_out.resize(total_len, 0);
-            if crop_w == out_w && crop_h == out_h {
-                self.scratch_out[24..].copy_from_slice(crop_buf_ptr);
+
+            // Fast path: full capture with identical dimensions (skip scratch_tight & scratch_crop copies)
+            if !self.flags.crop_window_popups && src_w == out_w && src_h == out_h {
+                if self.flags.target_hwnd_raw != 0 {
+                    if let Some(w_rc) = get_window_physical_rect(self.flags.target_hwnd_raw as HWND) {
+                        let mut b = self.flags.bounds.lock().unwrap_or_else(|e| e.into_inner());
+                        b.active = true;
+                        b.origin_x = w_rc.left as f64;
+                        b.origin_y = w_rc.top as f64;
+                        b.width = (w_rc.right - w_rc.left).max(1) as f64;
+                        b.height = (w_rc.bottom - w_rc.top).max(1) as f64;
+                    }
+                }
+                self.scratch_out.clear();
+                self.scratch_out.reserve(total_len);
+                self.scratch_out.resize(24, 0);
+                if raw_stride == row_bytes {
+                    self.scratch_out.extend_from_slice(&raw[..expected_tight]);
+                } else {
+                    for y in 0..src_h {
+                        let s_off = y * raw_stride;
+                        self.scratch_out
+                            .extend_from_slice(&raw[s_off..s_off + row_bytes]);
+                    }
+                }
             } else {
-                // Fast box/nearest resample into fixed output dimensions (even-aligned)
-                for dy in 0..out_h {
-                    let sy = (dy * crop_h) / out_h;
-                    let src_row_off = sy * crop_w * 4;
-                    let dst_row_off = 24 + dy * out_w * 4;
-                    for dx in 0..out_w {
-                        let sx = (dx * crop_w) / out_w;
-                        let s_idx = src_row_off + sx * 4;
-                        let d_idx = dst_row_off + dx * 4;
-                        self.scratch_out[d_idx..d_idx + 4]
-                            .copy_from_slice(&crop_buf_ptr[s_idx..s_idx + 4]);
+                self.scratch_tight.clear();
+                self.scratch_tight.reserve(expected_tight);
+                if raw_stride == row_bytes {
+                    self.scratch_tight.extend_from_slice(&raw[..expected_tight]);
+                } else {
+                    for y in 0..src_h {
+                        let s_off = y * raw_stride;
+                        self.scratch_tight
+                            .extend_from_slice(&raw[s_off..s_off + row_bytes]);
+                    }
+                }
+
+                let (crop_buf_ptr, crop_w, crop_h): (&[u8], usize, usize) =
+                    if self.flags.crop_window_popups && self.flags.target_hwnd_raw != 0 {
+                        let hwnd = self.flags.target_hwnd_raw as HWND;
+                        let mon_rc = self.flags.crop_monitor_rect.unwrap_or(RECT {
+                            left: 0,
+                            top: 0,
+                            right: src_w as i32,
+                            bottom: src_h as i32,
+                        });
+                        if let Some(w_rc) = get_window_physical_rect(hwnd) {
+                            let cw = ((w_rc.right - w_rc.left).max(2) as usize).min(src_w);
+                            let ch = ((w_rc.bottom - w_rc.top).max(2) as usize).min(src_h);
+                            let rel_x = (w_rc.left - mon_rc.left).clamp(0, (src_w - cw) as i32) as usize;
+                            let rel_y = (w_rc.top - mon_rc.top).clamp(0, (src_h - ch) as i32) as usize;
+
+                            {
+                                let mut b = self.flags.bounds.lock().unwrap_or_else(|e| e.into_inner());
+                                b.active = true;
+                                b.origin_x = (mon_rc.left + rel_x as i32) as f64;
+                                b.origin_y = (mon_rc.top + rel_y as i32) as f64;
+                                b.width = cw as f64;
+                                b.height = ch as f64;
+                            }
+
+                            self.scratch_crop.clear();
+                            self.scratch_crop.reserve(cw * ch * 4);
+                            for y in 0..ch {
+                                let s_off = ((rel_y + y) * src_w + rel_x) * 4;
+                                self.scratch_crop
+                                    .extend_from_slice(&self.scratch_tight[s_off..s_off + cw * 4]);
+                            }
+                            (&self.scratch_crop, cw, ch)
+                        } else {
+                            (&self.scratch_tight, src_w, src_h)
+                        }
+                    } else {
+                        if self.flags.target_hwnd_raw != 0 {
+                            if let Some(w_rc) = get_window_physical_rect(self.flags.target_hwnd_raw as HWND) {
+                                let mut b = self.flags.bounds.lock().unwrap_or_else(|e| e.into_inner());
+                                b.active = true;
+                                b.origin_x = w_rc.left as f64;
+                                b.origin_y = w_rc.top as f64;
+                                b.width = (w_rc.right - w_rc.left).max(1) as f64;
+                                b.height = (w_rc.bottom - w_rc.top).max(1) as f64;
+                            }
+                        }
+                        (&self.scratch_tight, src_w, src_h)
+                    };
+
+                self.scratch_out.clear();
+                self.scratch_out.reserve(total_len);
+                self.scratch_out.resize(24, 0);
+                if crop_w == out_w && crop_h == out_h {
+                    self.scratch_out.extend_from_slice(crop_buf_ptr);
+                } else {
+                    self.scratch_out.resize(total_len, 0);
+                    let x_lut: Vec<usize> = (0..out_w).map(|dx| ((dx * crop_w) / out_w) * 4).collect();
+                    for dy in 0..out_h {
+                        let sy = (dy * crop_h) / out_h;
+                        let src_row_off = sy * crop_w * 4;
+                        let dst_row_off = 24 + dy * out_w * 4;
+                        let src_row = &crop_buf_ptr[src_row_off..src_row_off + crop_w * 4];
+                        let dst_row = &mut self.scratch_out[dst_row_off..dst_row_off + out_w * 4];
+                        for (dx, &sx_byte) in x_lut.iter().enumerate() {
+                            let d_idx = dx * 4;
+                            dst_row[d_idx..d_idx + 4].copy_from_slice(&src_row[sx_byte..sx_byte + 4]);
+                        }
                     }
                 }
             }
@@ -985,7 +1113,7 @@ mod win_impl {
         };
 
         let fps = opts.fps.clamp(15, 120);
-        let min_gap_us = ((1_000_000.0 / (fps as f64)) * 0.85) as u64;
+        let min_gap_us = ((1_000_000.0 / (fps as f64)) * 0.62) as u64;
         let stop_flag = Arc::new(AtomicBool::new(false));
         state.paused.store(false, Ordering::SeqCst);
 
@@ -1196,6 +1324,7 @@ mod win_impl {
         let has_system_audio = if opts.include_system_audio {
             start_system_audio_loopback(
                 state.audio_slot.clone(),
+                state.timing.clone(),
                 state.paused.clone(),
                 stop_flag.clone(),
             )
@@ -1468,6 +1597,7 @@ mod mac_impl {
         let has_system_audio = if opts.include_system_audio {
             start_system_audio_loopback(
                 state.audio_slot.clone(),
+                state.timing.clone(),
                 state.paused.clone(),
                 stop_flag.clone(),
             )

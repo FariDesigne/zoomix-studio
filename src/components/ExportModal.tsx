@@ -74,7 +74,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setFps(30);
     } else {
       setResolution(getDefaultExportResolutionForSource(source, true));
-      setFps(source.capturedFps || 60);
+      setFps(source.capturedFps || 30);
     }
   }, [isPro, source]);
 
@@ -94,7 +94,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     [effectiveResolution, frame, source.height, source.width]
   );
 
-  // Dynamically probe WebCodecs support (H.264 High Profile, HEVC H.265, VP9, VP8) for active dimensions & FPS
+  // Dynamically probe WebCodecs support (H.264 High Profile, VP9, VP8) for active dimensions & FPS
   useEffect(() => {
     let active = true;
     void probeWebCodecsExportCodecs({
@@ -126,6 +126,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     liveCodecs[0];
   const mp4Option = liveCodecs.find((c) => c.id === 'mp4-h264');
   const mp4Unsupported = Boolean(mp4Option && !mp4Option.supported);
+  const isGifFormat = activeCodec?.id === 'gif';
+  const displayFps = isGifFormat ? Math.min(effectiveFps, 24) : effectiveFps;
+  const displayDims = useMemo(() => {
+    if (!isGifFormat) return outDims;
+    const maxGifEdge = 1280;
+    const curMaxEdge = Math.max(outDims.width, outDims.height);
+    if (curMaxEdge <= maxGifEdge) return outDims;
+    const scale = maxGifEdge / curMaxEdge;
+    return {
+      width: Math.max(2, Math.round((outDims.width * scale) / 2) * 2),
+      height: Math.max(2, Math.round((outDims.height * scale) / 2) * 2),
+    };
+  }, [isGifFormat, outDims]);
   const effectiveDur = editedDuration ?? source.duration;
   const isDurationTrimmed = !isPro && effectiveDur > 60;
 
@@ -164,7 +177,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
             <p className="text-[11px] font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
-              {outDims.width} × {outDims.height} · {effectiveFps} FPS · {activeCodec?.label || 'MP4 · H.264'}
+              {displayDims.width} × {displayDims.height} · {displayFps} FPS · {activeCodec?.label || 'MP4 · H.264'}
             </p>
 
             <div className="flex justify-end pt-2">
@@ -184,7 +197,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div>
                 <p className="text-sm font-semibold text-[#1A1C20] dark:text-[#F1F3F8]">{t.exportCompleteTitle}</p>
                 <p className="text-xs font-mono-tabular text-[#4A4F5A] dark:text-[#98A2B8] mt-0.5">
-                  {exportedFilename} · {outDims.width} × {outDims.height} · {effectiveFps} FPS
+                  {exportedFilename} · {displayDims.width} × {displayDims.height} · {displayFps} FPS
                 </p>
               </div>
             </div>
@@ -214,7 +227,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#333740] dark:text-[#CBD5E1]">{t.exportResolutionLabel}</span>
                 <span className="font-mono-tabular text-[#5F6570] dark:text-[#98A2B8]">
-                  {outDims.width} × {outDims.height}
+                  {displayDims.width} × {displayDims.height}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#EAE6DD] dark:bg-[#0D101A] border border-[#D3CDC1] dark:border-[#2B354E] rounded-lg">
@@ -345,7 +358,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
 
-            {!source.hasAudio && (
+            {!source.hasAudio && !isGifFormat && (
               <p className="text-xs text-[#5F6570] dark:text-[#7E889F]">{t.exportAudioMissingWarning}</p>
             )}
 

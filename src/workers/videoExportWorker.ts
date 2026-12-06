@@ -42,7 +42,7 @@ export type ExportWorkerOutboundMessage =
   | { type: 'complete'; buffer: ArrayBuffer; byteLength: number }
   | { type: 'error'; message: string };
 
-const MAX_VIDEO_ENCODE_QUEUE = 3;
+const MAX_VIDEO_ENCODE_QUEUE = 6;
 const MAX_AUDIO_ENCODE_QUEUE = 12;
 
 let cancelled = false;

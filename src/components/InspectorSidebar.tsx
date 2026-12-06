@@ -24,6 +24,7 @@ import {
   X,
   Type,
   ArrowUpRight,
+  RotateCcw,
 } from 'lucide-react';
 import { CameraDeviceInfo, WebcamStatus } from '../hooks/useMediaOverlays';
 import { Translations } from '../i18n/translations';
@@ -2709,21 +2710,25 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <span className="text-xs font-medium text-[#333740] dark:text-[#CBD5E1]">
                       {t.freeZoomSectionLabel}
                     </span>
-                    {hasModifiedFreeZoom && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateFrame({
-                            freeScale: 1,
-                            freeOffsetX: 0,
-                            freeOffsetY: 0,
-                          })
-                        }
-                        className="text-[11px] text-[#5F6570] hover:text-[#1A1C20] dark:text-[#7E889F] dark:hover:text-[#F1F3F8] transition-colors cursor-pointer"
-                      >
-                        {t.freeResetBtn}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateFrame({
+                          freeScale: 1,
+                          freeOffsetX: 0,
+                          freeOffsetY: 0,
+                        })
+                      }
+                      title={t.freeResetBtn}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        hasModifiedFreeZoom
+                          ? 'bg-[#4F6EF7]/12 border-[#4F6EF7]/45 text-[#3B5BDB] hover:bg-[#4F6EF7]/20 dark:bg-[#4F6EF7]/15 dark:border-[#4F6EF7]/45 dark:text-[#7A93FA] dark:hover:bg-[#4F6EF7]/25'
+                          : 'bg-[#EAE6DD] border-[#D3CDC1] text-[#5F6570] hover:text-[#1A1C20] hover:border-[#9CA3AF] dark:bg-[#192032] dark:border-[#2F3B57] dark:text-[#98A2B8] dark:hover:text-[#F1F3F8] dark:hover:border-[#475569]'
+                      }`}
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{t.freeResetBtn}</span>
+                    </button>
                   </div>
 
                   <div className="space-y-2">

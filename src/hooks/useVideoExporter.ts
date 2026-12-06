@@ -18,6 +18,10 @@ import type {
   ExportWorkerInboundMessage,
   ExportWorkerOutboundMessage,
 } from '../workers/videoExportWorker';
+import type {
+  GifWorkerInboundMessage,
+  GifWorkerOutboundMessage,
+} from '../workers/gifExportWorker';
 import { isMediaOverlayActiveAtTime } from './useMediaOverlays';
 import { renderStudioFrame } from '../utils/canvasRenderer';
 import { playClickSoundEffect } from '../utils/clickSound';
@@ -59,7 +63,8 @@ export interface ExportConfig {
   quality?: RecordingQuality;
 }
 
-const MAX_IN_FLIGHT_FRAMES = 3;
+const MAX_IN_FLIGHT_FRAMES = 6;
+const MAX_GIF_IN_FLIGHT_FRAMES = 4;
 const EXPORT_AUDIO_SAMPLE_RATE = 48000;
 
 function drawTrialWatermark(
@@ -182,8 +187,7 @@ export function useVideoExporter() {
   const terminateWorker = useCallback(() => {
     if (workerRef.current) {
       try {
-        const cancelMsg: ExportWorkerInboundMessage = { type: 'cancel' };
-        workerRef.current.postMessage(cancelMsg);
+        workerRef.current.postMessage({ type: 'cancel' });
         workerRef.current.terminate();
       } catch {
         // ignore terminate error
@@ -393,6 +397,313 @@ export function useVideoExporter() {
         }
 
         const requestedCodecId = config.codecId || 'mp4-h264';
+
+        // Shared Event-loop yield + overlay sync helpers for worker-backed export loops
+        const yieldChannel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+        msgChannelRef.current = yieldChannel;
+        const yieldToUi = (): Promise<void> =>
+          new Promise((resolve) => {
+            if (yieldChannel) {
+              yieldChannel.port1.onmessage = () => resolve();
+              yieldChannel.port2.postMessage(null);
+            } else {
+              schedulerTimerRef.current = window.setTimeout(resolve, 0);
+            }
+          });
+
+        const syncOverlayVideosOffline = async (editedTime: number) => {
+          if (exportOverlayVideos.length === 0) return;
+          const tasks: Promise<void>[] = [];
+          for (const { layer, el } of exportOverlayVideos) {
+            if (el.readyState < 1) continue;
+            if (!isMediaOverlayActiveAtTime(layer, editedTime)) continue;
+            const clipStart = layer.alwaysVisible !== false ? 0 : layer.startTime ?? 0;
+            const srcOffset = Math.max(0, layer.sourceOffset ?? 0);
+            const rawLocal = Math.max(0, srcOffset + (editedTime - clipStart));
+            const vidDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+            if (vidDur > 0) {
+              const targetT =
+                layer.loop !== false ? rawLocal % vidDur : Math.min(vidDur - 0.01, rawLocal);
+              tasks.push(seekVideoExact(el, targetT, 600));
+            }
+          }
+          if (tasks.length > 0) {
+            await Promise.all(tasks);
+          }
+        };
+
+        // Animated GIF export via dedicated off-thread gifenc worker (capped at 24fps & 1280px max edge for crisp speed/size)
+        if (requestedCodecId === 'gif' && typeof Worker !== 'undefined') {
+          const gifFps = Math.min(effectiveFps, 24);
+          const maxGifEdge = 1280;
+          const curMaxEdge = Math.max(outW, outH);
+          const gifScale = curMaxEdge > maxGifEdge ? maxGifEdge / curMaxEdge : 1;
+          const gifW = Math.max(2, Math.round((outW * gifScale) / 2) * 2);
+          const gifH = Math.max(2, Math.round((outH * gifScale) / 2) * 2);
+
+          const gifCanvas = document.createElement('canvas');
+          gifCanvas.width = gifW;
+          gifCanvas.height = gifH;
+          const gifCtx = getCrisp2DContext(gifCanvas, { alpha: false, willReadFrequently: true });
+          if (!gifCtx) {
+            throw new Error('GIF Canvas 2D context unavailable');
+          }
+
+          const gifWorker = new Worker(new URL('../workers/gifExportWorker.ts', import.meta.url), {
+            type: 'module',
+          });
+          workerRef.current = gifWorker;
+
+          let gifFatal: Error | null = null;
+          let inFlightGifFrames = 0;
+          const gifCreditWaiters: (() => void)[] = [];
+          let resolveGifReady!: () => void;
+          let rejectGifReady!: (err: Error) => void;
+          const gifReadyPromise = new Promise<void>((res, rej) => {
+            resolveGifReady = res;
+            rejectGifReady = rej;
+          });
+          let resolveGifComplete!: (buf: ArrayBuffer) => void;
+          let rejectGifComplete!: (err: Error) => void;
+          const gifCompletePromise = new Promise<ArrayBuffer>((res, rej) => {
+            resolveGifComplete = res;
+            rejectGifComplete = rej;
+          });
+
+          const wakeGifCredits = () => {
+            while (gifCreditWaiters.length > 0 && inFlightGifFrames < MAX_GIF_IN_FLIGHT_FRAMES) {
+              const fn = gifCreditWaiters.shift();
+              if (fn) fn();
+            }
+          };
+
+          cancelWakeRef.current = () => {
+            const err = new Error('Export cancelled');
+            rejectGifReady(err);
+            rejectGifComplete(err);
+            while (gifCreditWaiters.length > 0) {
+              const fn = gifCreditWaiters.shift();
+              if (fn) fn();
+            }
+          };
+
+          gifWorker.onmessage = (ev: MessageEvent<GifWorkerOutboundMessage>) => {
+            const msg = ev.data;
+            if (!msg) return;
+            if (msg.type === 'ready') {
+              resolveGifReady();
+            } else if (msg.type === 'credit') {
+              inFlightGifFrames = Math.max(0, inFlightGifFrames - 1);
+              wakeGifCredits();
+            } else if (msg.type === 'complete') {
+              resolveGifComplete(msg.buffer);
+            } else if (msg.type === 'error') {
+              const err = new Error(msg.message || 'GIF encoding failed');
+              gifFatal = err;
+              rejectGifReady(err);
+              rejectGifComplete(err);
+              wakeGifCredits();
+            }
+          };
+
+          gifWorker.onerror = (ev) => {
+            const err = new Error(ev.message || 'GIF worker error');
+            gifFatal = err;
+            rejectGifReady(err);
+            rejectGifComplete(err);
+            wakeGifCredits();
+          };
+
+          const initGifMsg: GifWorkerInboundMessage = {
+            type: 'init',
+            width: gifW,
+            height: gifH,
+            delayMs: Math.round(1000 / gifFps),
+          };
+          gifWorker.postMessage(initGifMsg);
+          await gifReadyPromise;
+
+          const waitForGifCredit = async () => {
+            while (
+              inFlightGifFrames >= MAX_GIF_IN_FLIGHT_FRAMES &&
+              !cancelFlagRef.current &&
+              !gifFatal
+            ) {
+              await new Promise<void>((resolve) => {
+                gifCreditWaiters.push(resolve);
+              });
+            }
+          };
+
+          const totalGifFrames = Math.max(1, Math.round(duration * gifFps));
+          const exportStartWall = performance.now();
+          let lastUiYieldMs = exportStartWall;
+          let lastProgressUiMs = exportStartWall;
+
+          let pendingSeekPromise: Promise<void> | null =
+            source.origin !== 'sample' && mediaRefs.video
+              ? seekVideoExact(
+                  mediaRefs.video,
+                  editedTimeToSourceTime(0, effectiveClips, source.duration).sourceTime,
+                  1400
+                )
+              : null;
+          let pendingOverlaySeekPromise: Promise<void> | null =
+            exportOverlayVideos.length > 0 ? syncOverlayVideosOffline(0) : null;
+
+          for (let frameIndex = 0; frameIndex < totalGifFrames; frameIndex++) {
+            if (cancelFlagRef.current || gifFatal) break;
+
+            if (pendingOverlaySeekPromise) await pendingOverlaySeekPromise;
+            if (pendingSeekPromise) await pendingSeekPromise;
+            if (cancelFlagRef.current || gifFatal) break;
+
+            const editedT = Math.min(duration, frameIndex / gifFps);
+            const sourceT = editedTimeToSourceTime(editedT, effectiveClips, source.duration).sourceTime;
+
+            if (source.origin === 'sample' && mediaRefs.sample) {
+              renderSampleFrameToCanvas(mediaRefs.sample, sourceT);
+              renderStudioFrame({
+                ctx: gifCtx,
+                canvasWidth: gifW,
+                canvasHeight: gifH,
+                video: mediaRefs.sample,
+                videoWidth: SAMPLE_WIDTH,
+                videoHeight: SAMPLE_HEIGHT,
+                currentTime: editedT,
+                cursorTime: sourceT,
+                zoomSegments,
+                clipSegments: effectiveClips,
+                overlaySegments,
+                calloutLayers,
+                background,
+                frame,
+                cursor,
+                cursorTrack: source.cursorTrack,
+                bgImageElement,
+                mediaOverlays,
+                mediaOverlayDrawables: exportOverlayDrawables,
+                showFocusGuide: false,
+                showCustomCursorArrow: true,
+              });
+            } else if (mediaRefs.video) {
+              renderStudioFrame({
+                ctx: gifCtx,
+                canvasWidth: gifW,
+                canvasHeight: gifH,
+                video: mediaRefs.video,
+                videoWidth: source.width,
+                videoHeight: source.height,
+                currentTime: editedT,
+                cursorTime: sourceT,
+                zoomSegments,
+                clipSegments: effectiveClips,
+                overlaySegments,
+                calloutLayers,
+                background,
+                frame,
+                cursor,
+                cursorTrack: source.cursorTrack,
+                bgImageElement,
+                mediaOverlays,
+                mediaOverlayDrawables: exportOverlayDrawables,
+                showFocusGuide: false,
+                showCustomCursorArrow:
+                  source.origin === 'recorded' && source.cursorBakedIn === false,
+              });
+            }
+
+            if (!isPro) {
+              drawTrialWatermark(gifCtx, gifW, gifH);
+            }
+
+            const rgbaBuf = gifCtx.getImageData(0, 0, gifW, gifH).data.buffer;
+
+            // Pipeline next frame seek while waiting for GIF worker credit
+            if (frameIndex + 1 < totalGifFrames) {
+              const nextEditedT = Math.min(duration, (frameIndex + 1) / gifFps);
+              const nextSourceT = editedTimeToSourceTime(
+                nextEditedT,
+                effectiveClips,
+                source.duration
+              ).sourceTime;
+              pendingSeekPromise =
+                source.origin !== 'sample' && mediaRefs.video
+                  ? seekVideoExact(mediaRefs.video, nextSourceT, 1400)
+                  : null;
+              pendingOverlaySeekPromise =
+                exportOverlayVideos.length > 0 ? syncOverlayVideosOffline(nextEditedT) : null;
+            } else {
+              pendingSeekPromise = null;
+              pendingOverlaySeekPromise = null;
+            }
+
+            await waitForGifCredit();
+            if (cancelFlagRef.current || gifFatal) break;
+
+            inFlightGifFrames += 1;
+            const frameMsg: GifWorkerInboundMessage = {
+              type: 'frame',
+              buffer: rgbaBuf,
+              frameIndex,
+            };
+            gifWorker.postMessage(frameMsg, [rgbaBuf]);
+
+            const now = performance.now();
+            const doneCount = frameIndex + 1;
+            if (now - lastProgressUiMs >= 80 || doneCount === totalGifFrames) {
+              lastProgressUiMs = now;
+              const pct = Math.min(97, Math.round((doneCount / totalGifFrames) * 97));
+              const elapsedSec = (now - exportStartWall) / 1000;
+              const estTotalSec = (elapsedSec / doneCount) * totalGifFrames;
+              const remSec = Math.max(0, Math.ceil(estTotalSec - elapsedSec));
+              setProgress(pct);
+              setRemainingSeconds(remSec);
+            }
+
+            if (now - lastUiYieldMs >= 16) {
+              lastUiYieldMs = now;
+              await yieldToUi();
+            }
+          }
+
+          if (gifFatal) {
+            throw gifFatal;
+          }
+          if (cancelFlagRef.current) {
+            cleanupMedia();
+            terminateWorker();
+            setIsExporting(false);
+            return;
+          }
+
+          setProgress(98);
+          setRemainingSeconds(1);
+          gifWorker.postMessage({ type: 'finalize' } satisfies GifWorkerInboundMessage);
+          const gifBuffer = await gifCompletePromise;
+
+          cleanupMedia();
+          gifWorker.terminate();
+          workerRef.current = null;
+          cancelWakeRef.current = null;
+
+          if (cancelFlagRef.current) {
+            setIsExporting(false);
+            return;
+          }
+
+          const blob = new Blob([gifBuffer], { type: 'image/gif' });
+          const url = URL.createObjectURL(blob);
+          const filename = `zoomix-studio-${Date.now()}.gif`;
+          setExportedUrl(url);
+          setExportedFilename(filename);
+          setProgress(100);
+          setRemainingSeconds(0);
+          setIsExporting(false);
+          triggerDownload(url, filename);
+          return;
+        }
+
         const videoProfile = await resolveWebCodecsVideoProfile({
           codecId: requestedCodecId,
           width: outW,
@@ -608,7 +919,7 @@ export function useVideoExporter() {
 
           let workerFatal: Error | null = null;
           let inFlightFrames = 0;
-          let creditWaiters: (() => void)[] = [];
+          const creditWaiters: (() => void)[] = [];
           let resolveReady!: () => void;
           let rejectReady!: (err: Error) => void;
           const readyPromise = new Promise<void>((res, rej) => {
@@ -721,19 +1032,6 @@ export function useVideoExporter() {
             }
           }
 
-          // Deterministic event-loop yield so React progress + Cancel remain fluid at 120fps & 4K
-          const yieldChannel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
-          msgChannelRef.current = yieldChannel;
-          const yieldToUi = (): Promise<void> =>
-            new Promise((resolve) => {
-              if (yieldChannel) {
-                yieldChannel.port1.onmessage = () => resolve();
-                yieldChannel.port2.postMessage(null);
-              } else {
-                schedulerTimerRef.current = window.setTimeout(resolve, 0);
-              }
-            });
-
           const waitForFrameCredit = async () => {
             while (inFlightFrames >= MAX_IN_FLIGHT_FRAMES && !cancelFlagRef.current && !workerFatal) {
               await new Promise<void>((resolve) => {
@@ -744,29 +1042,25 @@ export function useVideoExporter() {
 
           const totalFrames = Math.max(1, Math.round(duration * effectiveFps));
           const exportStartWall = performance.now();
+          let lastUiYieldMs = exportStartWall;
+          let lastProgressUiMs = exportStartWall;
 
-          const syncOverlayVideosOffline = async (editedTime: number) => {
-            if (exportOverlayVideos.length === 0) return;
-            const tasks: Promise<void>[] = [];
-            for (const { layer, el } of exportOverlayVideos) {
-              if (el.readyState < 1) continue;
-              if (!isMediaOverlayActiveAtTime(layer, editedTime)) continue;
-              const clipStart = layer.alwaysVisible !== false ? 0 : layer.startTime ?? 0;
-              const srcOffset = Math.max(0, layer.sourceOffset ?? 0);
-              const rawLocal = Math.max(0, srcOffset + (editedTime - clipStart));
-              const vidDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
-              if (vidDur > 0) {
-                const targetT =
-                  layer.loop !== false ? rawLocal % vidDur : Math.min(vidDur - 0.01, rawLocal);
-                tasks.push(seekVideoExact(el, targetT, 600));
-              }
-            }
-            if (tasks.length > 0) {
-              await Promise.all(tasks);
-            }
-          };
+          let pendingSeekPromise: Promise<void> | null =
+            source.origin !== 'sample' && mediaRefs.video
+              ? seekVideoExact(
+                  mediaRefs.video,
+                  editedTimeToSourceTime(0, effectiveClips, source.duration).sourceTime,
+                  1400
+                )
+              : null;
+          let pendingOverlaySeekPromise: Promise<void> | null =
+            exportOverlayVideos.length > 0 ? syncOverlayVideosOffline(0) : null;
 
           for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
+            if (cancelFlagRef.current || workerFatal) break;
+
+            if (pendingOverlaySeekPromise) await pendingOverlaySeekPromise;
+            if (pendingSeekPromise) await pendingSeekPromise;
             if (cancelFlagRef.current || workerFatal) break;
 
             const editedT = Math.min(duration, frameIndex / effectiveFps);
@@ -774,10 +1068,6 @@ export function useVideoExporter() {
             const nextPtsUs = Math.round(((frameIndex + 1) * 1_000_000) / effectiveFps);
             const durUs = Math.max(1, nextPtsUs - ptsUs);
             const sourceT = editedTimeToSourceTime(editedT, effectiveClips, source.duration).sourceTime;
-
-            if (exportOverlayVideos.length > 0) {
-              await syncOverlayVideosOffline(editedT);
-            }
 
             if (source.origin === 'sample' && mediaRefs.sample) {
               renderSampleFrameToCanvas(mediaRefs.sample, sourceT);
@@ -805,9 +1095,6 @@ export function useVideoExporter() {
                 showCustomCursorArrow: true,
               });
             } else if (mediaRefs.video) {
-              await seekVideoExact(mediaRefs.video, sourceT, 1400);
-              if (cancelFlagRef.current || workerFatal) break;
-
               renderStudioFrame({
                 ctx: exportCtx,
                 canvasWidth: outW,
@@ -838,9 +1125,6 @@ export function useVideoExporter() {
               drawTrialWatermark(exportCtx, outW, outH);
             }
 
-            await waitForFrameCredit();
-            if (cancelFlagRef.current || workerFatal) break;
-
             let frameTransfer: VideoFrame | ImageBitmap;
             try {
               frameTransfer = new VideoFrame(exportCanvas, {
@@ -849,6 +1133,35 @@ export function useVideoExporter() {
               });
             } catch {
               frameTransfer = await createImageBitmap(exportCanvas);
+            }
+
+            // Immediately start decoding/seeking frame i+1 while waiting for encoder credit
+            if (frameIndex + 1 < totalFrames) {
+              const nextEditedT = Math.min(duration, (frameIndex + 1) / effectiveFps);
+              const nextSourceT = editedTimeToSourceTime(
+                nextEditedT,
+                effectiveClips,
+                source.duration
+              ).sourceTime;
+              pendingSeekPromise =
+                source.origin !== 'sample' && mediaRefs.video
+                  ? seekVideoExact(mediaRefs.video, nextSourceT, 1400)
+                  : null;
+              pendingOverlaySeekPromise =
+                exportOverlayVideos.length > 0 ? syncOverlayVideosOffline(nextEditedT) : null;
+            } else {
+              pendingSeekPromise = null;
+              pendingOverlaySeekPromise = null;
+            }
+
+            await waitForFrameCredit();
+            if (cancelFlagRef.current || workerFatal) {
+              try {
+                frameTransfer.close();
+              } catch {
+                // ignore
+              }
+              break;
             }
 
             inFlightFrames += 1;
@@ -872,17 +1185,22 @@ export function useVideoExporter() {
               throw postErr;
             }
 
+            const now = performance.now();
             const doneCount = frameIndex + 1;
-            if (doneCount % 2 === 0 || doneCount === totalFrames) {
+            if (now - lastProgressUiMs >= 80 || doneCount === totalFrames) {
+              lastProgressUiMs = now;
               const pct = Math.min(97, Math.round((doneCount / totalFrames) * 97));
-              const elapsedSec = (performance.now() - exportStartWall) / 1000;
+              const elapsedSec = (now - exportStartWall) / 1000;
               const estTotalSec = (elapsedSec / doneCount) * totalFrames;
               const remSec = Math.max(0, Math.ceil(estTotalSec - elapsedSec));
               setProgress(pct);
               setRemainingSeconds(remSec);
             }
 
-            await yieldToUi();
+            if (now - lastUiYieldMs >= 16) {
+              lastUiYieldMs = now;
+              await yieldToUi();
+            }
           }
 
           if (workerFatal) {

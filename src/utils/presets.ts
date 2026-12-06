@@ -105,7 +105,7 @@ export const DEFAULT_FRAME_CONFIG: FrameConfig = {
   shadowIntensity: 0.65,
   shadowOffsetX: 0,
   shadowOffsetY: 0.5,
-  showWindowBar: true,
+  showWindowBar: false,
   windowBarTheme: 'dark',
   freeScale: 1,
   freeOffsetX: 0,
@@ -122,7 +122,7 @@ export const CURSOR_COLOR_SWATCHES = [
 ];
 
 export const DEFAULT_CURSOR_CONFIG: CursorConfig = {
-  cursorSize: 2.0,
+  cursorSize: 1.2,
   cursorStyle: 'arrow-dark-outline',
   cursorCategory: 'classic',
   hideWhenIdle: false,
@@ -132,9 +132,9 @@ export const DEFAULT_CURSOR_CONFIG: CursorConfig = {
   showSpotlight: true,
   showClickRipple: true,
   spotlightColor: '#FACC15',
-  spotlightSize: 28,
-  spotlightOpacity: 0.75,
-  clickEffectSpeed: 1.0,
+  spotlightSize: 14,
+  spotlightOpacity: 1.0,
+  clickEffectSpeed: 2.5,
 };
 
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {

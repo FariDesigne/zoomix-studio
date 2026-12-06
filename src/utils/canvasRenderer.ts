@@ -488,6 +488,10 @@ function drawRoundedRectPath(
   traceRoundedRectSubpath(ctx, x, y, w, h, r);
 }
 
+let cachedFullBgCanvas: HTMLCanvasElement | null = null;
+let cachedFullBgKey = '';
+let cachedFullBgImgRef: HTMLImageElement | null = null;
+
 function drawStudioBackgroundLayer(
   ctx: CanvasRenderingContext2D,
   canvasWidth: number,
@@ -504,7 +508,65 @@ function drawStudioBackgroundLayer(
   if (background.type === 'solid') {
     ctx.fillStyle = background.solidColor;
     ctx.fillRect(bx, by, bw, bh);
-  } else if (
+    return;
+  }
+
+  const hasValidImg = Boolean(
+    background.type === 'image' &&
+      bgImageElement &&
+      bgImageElement.complete &&
+      bgImageElement.naturalWidth > 0
+  );
+
+  // Cache full-canvas gradient and blurred image backgrounds so export/playback avoid per-frame GPU blur passes
+  if (!bounds && typeof document !== 'undefined') {
+    const cacheKey = `${canvasWidth}x${canvasHeight}|${background.type}|${background.gradientId}|${
+      background.imageUrl || ''
+    }|${background.imageBlur}|${background.imageDim}|${
+      hasValidImg && bgImageElement ? `${bgImageElement.naturalWidth}x${bgImageElement.naturalHeight}` : 'none'
+    }`;
+
+    if (
+      cachedFullBgCanvas &&
+      cachedFullBgKey === cacheKey &&
+      cachedFullBgImgRef === (bgImageElement ?? null)
+    ) {
+      ctx.drawImage(cachedFullBgCanvas, 0, 0);
+      return;
+    }
+
+    if (!cachedFullBgCanvas) {
+      cachedFullBgCanvas = document.createElement('canvas');
+    }
+    if (cachedFullBgCanvas.width !== canvasWidth || cachedFullBgCanvas.height !== canvasHeight) {
+      cachedFullBgCanvas.width = canvasWidth;
+      cachedFullBgCanvas.height = canvasHeight;
+    }
+    const bgCtx = cachedFullBgCanvas.getContext('2d', { alpha: false });
+    if (bgCtx) {
+      drawStudioBackgroundUncached(bgCtx, canvasWidth, canvasHeight, background, bgImageElement, 0, 0, canvasWidth, canvasHeight);
+      cachedFullBgKey = cacheKey;
+      cachedFullBgImgRef = bgImageElement ?? null;
+      ctx.drawImage(cachedFullBgCanvas, 0, 0);
+      return;
+    }
+  }
+
+  drawStudioBackgroundUncached(ctx, canvasWidth, canvasHeight, background, bgImageElement, bx, by, bw, bh);
+}
+
+function drawStudioBackgroundUncached(
+  ctx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number,
+  background: BackgroundConfig,
+  bgImageElement: HTMLImageElement | null | undefined,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number
+) {
+  if (
     background.type === 'image' &&
     bgImageElement &&
     bgImageElement.complete &&

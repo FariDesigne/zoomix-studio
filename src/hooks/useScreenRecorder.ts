@@ -88,8 +88,9 @@ interface NegotiatedWebCodecsProfile {
   mimeType: string;
   videoCodec: string;
   muxerVideoCodec: 'avc' | 'V_VP9' | 'V_VP8';
+  hardwareAcceleration: HardwareAcceleration;
   audioCodec?: string;
-  muxerAudioCodec?: 'aac' | 'A_OPUS';
+  muxerAudioCodec?: 'aac' | 'opus' | 'A_OPUS';
 }
 
 async function negotiateWebCodecsProfile(params: {
@@ -134,6 +135,7 @@ async function negotiateWebCodecsProfile(params: {
   const testVideo = async (
     codec: string,
     codecKind: 'h264' | 'vp9' | 'vp8',
+    hardwareAcceleration: HardwareAcceleration,
     extra?: Partial<VideoEncoderConfig>
   ): Promise<boolean> => {
     try {
@@ -151,7 +153,7 @@ async function negotiateWebCodecsProfile(params: {
         bitrate,
         framerate: params.fps,
         latencyMode: 'realtime',
-        hardwareAcceleration: 'no-preference',
+        hardwareAcceleration,
         ...extra,
       });
       return Boolean(res.supported);
@@ -160,28 +162,47 @@ async function negotiateWebCodecsProfile(params: {
     }
   };
 
-  // 1. Prefer MP4 H.264 (+ AAC-LC when audio is present)
+  const hwModes: HardwareAcceleration[] = ['prefer-hardware', 'no-preference'];
+
+  // 1. Prefer MP4 H.264 (+ AAC-LC when audio is present), trying Hardware Encoders across all levels first
   const aacOk = await audioSupported('mp4a.40.2');
   if (!params.hasAudio || aacOk) {
-    const h264Candidates = [
-      'avc1.640034',
-      'avc1.640033',
-      'avc1.64002A',
-      'avc1.640028',
-      'avc1.4D402A',
-      'avc1.42E01F',
-      'avc1.42E01E',
-      'avc1.42001E',
-    ];
-    for (const c of h264Candidates) {
-      if (await testVideo(c, 'h264', { avc: { format: 'avc' } } as Partial<VideoEncoderConfig>)) {
-        return {
-          container: 'mp4',
-          mimeType: params.hasAudio ? `video/mp4;codecs=${c},mp4a.40.2` : `video/mp4;codecs=${c}`,
-          videoCodec: c,
-          muxerVideoCodec: 'avc',
-          ...(params.hasAudio ? { audioCodec: 'mp4a.40.2', muxerAudioCodec: 'aac' as const } : {}),
-        };
+    const highResOrHighFps = params.width * params.height > 2_500_000 || params.fps >= 120;
+    const h264Candidates = highResOrHighFps
+      ? [
+          'avc1.64003D',
+          'avc1.64003C',
+          'avc1.640034',
+          'avc1.640033',
+          'avc1.64002A',
+          'avc1.640028',
+          'avc1.4D4034',
+          'avc1.4D402A',
+          'avc1.42E01F',
+          'avc1.42E01E',
+        ]
+      : [
+          'avc1.64002A',
+          'avc1.640033',
+          'avc1.640034',
+          'avc1.640028',
+          'avc1.4D402A',
+          'avc1.42E01F',
+          'avc1.42E01E',
+          'avc1.42001E',
+        ];
+    for (const hw of hwModes) {
+      for (const c of h264Candidates) {
+        if (await testVideo(c, 'h264', hw, { avc: { format: 'avc' } } as Partial<VideoEncoderConfig>)) {
+          return {
+            container: 'mp4',
+            mimeType: params.hasAudio ? `video/mp4;codecs=${c},mp4a.40.2` : `video/mp4;codecs=${c}`,
+            videoCodec: c,
+            muxerVideoCodec: 'avc',
+            hardwareAcceleration: hw,
+            ...(params.hasAudio ? { audioCodec: 'mp4a.40.2', muxerAudioCodec: 'aac' as const } : {}),
+          };
+        }
       }
     }
   }
@@ -189,25 +210,31 @@ async function negotiateWebCodecsProfile(params: {
   // 2. Fallback to WebM VP9/VP8 (+ Opus when audio is present)
   const opusOk = await audioSupported('opus');
   if (!params.hasAudio || opusOk) {
-    for (const c of ['vp09.00.51.08', 'vp09.00.41.08', 'vp09.00.31.08']) {
-      if (await testVideo(c, 'vp9')) {
+    for (const hw of hwModes) {
+      for (const c of ['vp09.00.51.08', 'vp09.00.41.08', 'vp09.00.31.08']) {
+        if (await testVideo(c, 'vp9', hw)) {
+          return {
+            container: 'webm',
+            mimeType: params.hasAudio ? `video/webm;codecs=${c},opus` : `video/webm;codecs=${c}`,
+            videoCodec: c,
+            muxerVideoCodec: 'V_VP9',
+            hardwareAcceleration: hw,
+            ...(params.hasAudio ? { audioCodec: 'opus', muxerAudioCodec: 'A_OPUS' as const } : {}),
+          };
+        }
+      }
+    }
+    for (const hw of hwModes) {
+      if (await testVideo('vp8', 'vp8', hw)) {
         return {
           container: 'webm',
-          mimeType: params.hasAudio ? `video/webm;codecs=${c},opus` : `video/webm;codecs=${c}`,
-          videoCodec: c,
-          muxerVideoCodec: 'V_VP9',
+          mimeType: params.hasAudio ? 'video/webm;codecs=vp8,opus' : 'video/webm;codecs=vp8',
+          videoCodec: 'vp8',
+          muxerVideoCodec: 'V_VP8',
+          hardwareAcceleration: hw,
           ...(params.hasAudio ? { audioCodec: 'opus', muxerAudioCodec: 'A_OPUS' as const } : {}),
         };
       }
-    }
-    if (await testVideo('vp8', 'vp8')) {
-      return {
-        container: 'webm',
-        mimeType: params.hasAudio ? 'video/webm;codecs=vp8,opus' : 'video/webm;codecs=vp8',
-        videoCodec: 'vp8',
-        muxerVideoCodec: 'V_VP8',
-        ...(params.hasAudio ? { audioCodec: 'opus', muxerAudioCodec: 'A_OPUS' as const } : {}),
-      };
     }
   }
 
@@ -390,88 +417,27 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       const hasMicAudio = Boolean(micStream && micStream.getAudioTracks().length > 0);
       const hasAnyAudio = hasSysAudio || hasMicAudio;
 
-      // Setup unified Web Audio mixing graph (never played back to speakers!)
+      // Setup direct clock-aligned stereo PCM mixer (eliminates WebAudio buffer boundary crackle)
       let mixerGain: GainNode | null = null;
       let silentSink: GainNode | null = null;
       let audioPollTimer: number | null = null;
-      let nextAudioScheduleTime = 0;
-      let audioSampleRate = 48000;
+      let audioWorkletNode: AudioWorkletNode | null = null;
+      let audioWorkletUrl: string | null = null;
+      let fallbackAudioReady = false;
+      let nextFallbackAudioTime = 0;
+      const audioSampleRate = hasMicAudio && audioCtx?.sampleRate ? audioCtx.sampleRate : 48000;
 
-      if (hasAnyAudio && audioCtx) {
+      if (hasMicAudio && audioCtx) {
         try {
-          audioSampleRate = audioCtx.sampleRate || 48000;
           await audioCtx.resume().catch(() => {});
-
           mixerGain = audioCtx.createGain();
           mixerGain.gain.value = 1;
           silentSink = audioCtx.createGain();
           silentSink.gain.value = 0;
           silentSink.connect(audioCtx.destination);
-
-          if (hasMicAudio && micStream) {
-            const micNode = audioCtx.createMediaStreamSource(micStream);
-            micNode.connect(mixerGain);
-          }
-
-          if (hasSysAudio && kadrDesktop.pollNativeAudioChunk) {
-            let audioPollInFlight = false;
-            audioPollTimer = window.setInterval(async () => {
-              if (
-                audioPollInFlight ||
-                !nativeSessionActiveRef.current ||
-                nativePausedRef.current ||
-                !audioCtx ||
-                !mixerGain
-              ) {
-                return;
-              }
-              audioPollInFlight = true;
-              try {
-                const raw = await kadrDesktop.pollNativeAudioChunk!();
-                const bytes = toUint8Array(raw);
-                if (bytes.byteLength <= 8) return;
-
-                const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-                const sr = dv.getUint32(0, true);
-                const ch = dv.getUint32(4, true);
-                if (sr < 8000 || ch === 0) return;
-
-                const totalFloats = Math.floor((bytes.byteLength - 8) / 4);
-                const frames = Math.floor(totalFloats / ch);
-                if (frames <= 0) return;
-
-                const sampleByteOffset = bytes.byteOffset + 8;
-                const pcm =
-                  sampleByteOffset % 4 === 0
-                    ? new Float32Array(bytes.buffer, sampleByteOffset, totalFloats)
-                    : new Float32Array(bytes.slice(8, 8 + totalFloats * 4).buffer);
-
-                const buf = audioCtx.createBuffer(ch, frames, sr);
-                for (let c = 0; c < ch; c++) {
-                  const chanData = buf.getChannelData(c);
-                  for (let i = 0; i < frames; i++) {
-                    chanData[i] = pcm[i * ch + c] ?? 0;
-                  }
-                }
-
-                const now = audioCtx.currentTime;
-                if (nextAudioScheduleTime < now - 0.12 || nextAudioScheduleTime > now + 0.35) {
-                  nextAudioScheduleTime = now + 0.025;
-                }
-                const srcNode = audioCtx.createBufferSource();
-                srcNode.buffer = buf;
-                srcNode.connect(mixerGain);
-                srcNode.start(nextAudioScheduleTime);
-                nextAudioScheduleTime += frames / sr;
-              } catch {
-                // Ignore transient loopback read error
-              } finally {
-                audioPollInFlight = false;
-              }
-            }, 22);
-          }
+          const micNode = audioCtx.createMediaStreamSource(micStream!);
+          micNode.connect(mixerGain);
         } catch {
-          audioCtx = null;
           mixerGain = null;
         }
       } else if (audioCtx && audioCtx.state !== 'closed') {
@@ -486,7 +452,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         height: captureInfo.height,
         fps: options.fps,
         quality,
-        hasAudio: Boolean(hasAnyAudio && mixerGain),
+        hasAudio: hasAnyAudio,
         sampleRate: audioSampleRate,
         audioBitrate: targetAudioBps,
       });
@@ -644,11 +610,25 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               | (MediaStreamTrack & { requestFrame?: () => void })
               | undefined) ?? null;
         }
-        if (audioCtx && mixerGain) {
+        if (hasAnyAudio) {
           try {
+            if (!audioCtx || audioCtx.state === 'closed') {
+              audioCtx = new AudioContext({ sampleRate: audioSampleRate });
+              audioCtxRef.current = audioCtx;
+            }
+            if (!mixerGain) {
+              mixerGain = audioCtx.createGain();
+              mixerGain.gain.value = 1;
+            }
+            if (!silentSink) {
+              silentSink = audioCtx.createGain();
+              silentSink.gain.value = 0;
+              silentSink.connect(audioCtx.destination);
+            }
             const dest = audioCtx.createMediaStreamDestination();
             mixerGain.connect(dest);
             dest.stream.getAudioTracks().forEach((t) => fallbackStream?.addTrack(t));
+            fallbackAudioReady = true;
           } catch {
             // Ignore secondary fallback audio wiring error
           }
@@ -727,6 +707,394 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }
       };
 
+      const AUDIO_BLOCK_FRAMES = 1024;
+      const sysFifoL: number[] = [];
+      const sysFifoR: number[] = [];
+      const micFifoL: number[] = [];
+      const micFifoR: number[] = [];
+      const pendingSysChunks: Array<{
+        sr: number;
+        ch: number;
+        startTsUs: number;
+        samples: Float32Array;
+      }> = [];
+      let sysAudioStartAligned = false;
+      let sysPushedSamplesAtTargetSr = 0;
+      let sysAudioInFlight = false;
+      const sysResampler = {
+        srcSr: 0,
+        phase: 0,
+        prevL: 0,
+        prevR: 0,
+        hasPrev: false,
+      };
+
+      const resampleInterleavedToStereo = (
+        samples: Float32Array,
+        startFrame: number,
+        srcSr: number,
+        chCount: number,
+        dstL: number[],
+        dstR: number[]
+      ): number => {
+        const totalFrames = Math.floor(samples.length / chCount);
+        if (startFrame >= totalFrames) return 0;
+
+        if (srcSr === audioSampleRate) {
+          let pushed = 0;
+          for (let f = startFrame; f < totalFrames; f += 1) {
+            const base = f * chCount;
+            const l = samples[base];
+            const r = chCount > 1 ? samples[base + 1] : l;
+            dstL.push(l);
+            dstR.push(r);
+            pushed += 1;
+          }
+          const lastBase = (totalFrames - 1) * chCount;
+          sysResampler.srcSr = srcSr;
+          sysResampler.phase = 0;
+          sysResampler.prevL = samples[lastBase];
+          sysResampler.prevR = chCount > 1 ? samples[lastBase + 1] : samples[lastBase];
+          sysResampler.hasPrev = true;
+          return pushed;
+        }
+
+        if (sysResampler.srcSr !== srcSr) {
+          sysResampler.srcSr = srcSr;
+          sysResampler.phase = 0;
+          sysResampler.hasPrev = false;
+        }
+
+        const step = srcSr / audioSampleRate;
+        let phase = sysResampler.phase;
+        let pushed = 0;
+        const avail = totalFrames - startFrame;
+
+        // If continuous from previous chunk, allow negative fractional phase [-1, 0) using prevL/prevR
+        while (phase < avail - 1) {
+          const i0 = Math.floor(phase);
+          const frac = phase - i0;
+          let l0: number;
+          let r0: number;
+          if (i0 < 0) {
+            l0 = sysResampler.hasPrev ? sysResampler.prevL : samples[startFrame * chCount];
+            r0 = sysResampler.hasPrev
+              ? sysResampler.prevR
+              : chCount > 1
+              ? samples[startFrame * chCount + 1]
+              : l0;
+          } else {
+            const b0 = (startFrame + i0) * chCount;
+            l0 = samples[b0];
+            r0 = chCount > 1 ? samples[b0 + 1] : l0;
+          }
+          const i1 = i0 + 1;
+          const b1 = (startFrame + Math.min(avail - 1, Math.max(0, i1))) * chCount;
+          const l1 = samples[b1];
+          const r1 = chCount > 1 ? samples[b1 + 1] : l1;
+
+          dstL.push(l0 + (l1 - l0) * frac);
+          dstR.push(r0 + (r1 - r0) * frac);
+          pushed += 1;
+          phase += step;
+        }
+
+        const lastBase = (totalFrames - 1) * chCount;
+        sysResampler.prevL = samples[lastBase];
+        sysResampler.prevR = chCount > 1 ? samples[lastBase + 1] : samples[lastBase];
+        sysResampler.hasPrev = true;
+        sysResampler.phase = phase - avail;
+        return pushed;
+      };
+
+      const softMixSample = (a: number, b: number): number => {
+        const sum = a + b;
+        return sum > 0.98 || sum < -0.98 ? Math.tanh(sum * 0.92) : sum;
+      };
+
+      const drainEncodeAudioBlocks = (flushTail: boolean) => {
+        if (webCodecsBroken || !audioEncoder || audioEncoder.state !== 'configured') return;
+        if (!hasAnyAudio) return;
+
+        // Keep FIFO memory bounded even if encoder stalls momentarily
+        const maxQueuedSamples = audioSampleRate * 4;
+        if (sysFifoL.length > maxQueuedSamples) {
+          const trim = sysFifoL.length - maxQueuedSamples;
+          sysFifoL.splice(0, trim);
+          sysFifoR.splice(0, trim);
+        }
+        if (micFifoL.length > maxQueuedSamples) {
+          const trim = micFifoL.length - maxQueuedSamples;
+          micFifoL.splice(0, trim);
+          micFifoR.splice(0, trim);
+        }
+
+        if (hasSysAudio && hasMicAudio) {
+          if (!flushTail) {
+            // If mic builds lead while system loopback is silent/stalled, pad sys FIFO so dual-track clock stays locked
+            while (micFifoL.length >= AUDIO_BLOCK_FRAMES * 4 && sysFifoL.length < AUDIO_BLOCK_FRAMES) {
+              for (let i = 0; i < AUDIO_BLOCK_FRAMES; i += 1) {
+                sysFifoL.push(0);
+                sysFifoR.push(0);
+              }
+              sysAudioStartAligned = true;
+              sysPushedSamplesAtTargetSr += AUDIO_BLOCK_FRAMES;
+              sysResampler.hasPrev = false;
+            }
+            while (sysFifoL.length >= AUDIO_BLOCK_FRAMES * 4 && micFifoL.length < AUDIO_BLOCK_FRAMES) {
+              for (let i = 0; i < AUDIO_BLOCK_FRAMES; i += 1) {
+                micFifoL.push(0);
+                micFifoR.push(0);
+              }
+            }
+          } else {
+            const targetLen = Math.max(sysFifoL.length, micFifoL.length);
+            while (sysFifoL.length < targetLen) {
+              sysFifoL.push(0);
+              sysFifoR.push(0);
+            }
+            while (micFifoL.length < targetLen) {
+              micFifoL.push(0);
+              micFifoR.push(0);
+            }
+          }
+        }
+
+        while (true) {
+          const available =
+            hasSysAudio && hasMicAudio
+              ? Math.min(sysFifoL.length, micFifoL.length)
+              : hasSysAudio
+              ? sysFifoL.length
+              : micFifoL.length;
+
+          if (available <= 0) break;
+          if (!flushTail && available < AUDIO_BLOCK_FRAMES) break;
+
+          const n = flushTail ? Math.min(AUDIO_BLOCK_FRAMES, available) : AUDIO_BLOCK_FRAMES;
+          const planar = new Float32Array(n * 2);
+
+          if (hasSysAudio && hasMicAudio) {
+            for (let i = 0; i < n; i += 1) {
+              planar[i] = softMixSample(sysFifoL[i], micFifoL[i]);
+              planar[n + i] = softMixSample(sysFifoR[i], micFifoR[i]);
+            }
+            sysFifoL.splice(0, n);
+            sysFifoR.splice(0, n);
+            micFifoL.splice(0, n);
+            micFifoR.splice(0, n);
+          } else if (hasSysAudio) {
+            for (let i = 0; i < n; i += 1) {
+              planar[i] = sysFifoL[i];
+              planar[n + i] = sysFifoR[i];
+            }
+            sysFifoL.splice(0, n);
+            sysFifoR.splice(0, n);
+          } else {
+            for (let i = 0; i < n; i += 1) {
+              planar[i] = micFifoL[i];
+              planar[n + i] = micFifoR[i];
+            }
+            micFifoL.splice(0, n);
+            micFifoR.splice(0, n);
+          }
+
+          const tsUs = Math.round((totalAudioFrames / audioSampleRate) * 1_000_000);
+          totalAudioFrames += n;
+          let audioData: AudioData | null = null;
+          try {
+            audioData = new AudioData({
+              format: 'f32-planar',
+              sampleRate: audioSampleRate,
+              numberOfFrames: n,
+              numberOfChannels: 2,
+              timestamp: tsUs,
+              data: planar,
+            });
+            audioEncoder.encode(audioData);
+            encodedAudioChunksInput += 1;
+          } catch {
+            // Ignore transient audio encode error
+          } finally {
+            audioData?.close();
+          }
+        }
+      };
+
+      const appendAlignedSystemChunk = (
+        sr: number,
+        ch: number,
+        startTsUs: number,
+        samples: Float32Array
+      ) => {
+        const chCount = Math.max(1, ch);
+        const totalSrcFrames = Math.floor(samples.length / chCount);
+        if (totalSrcFrames <= 0 || sr <= 0) return;
+
+        if (firstVideoTsUs === null) {
+          pendingSysChunks.push({ sr, ch: chCount, startTsUs, samples: new Float32Array(samples) });
+          // Cap queued pre-video audio to ~400ms
+          while (pendingSysChunks.length > 24) {
+            pendingSysChunks.shift();
+          }
+          return;
+        }
+
+        let startFrame = 0;
+        if (!sysAudioStartAligned) {
+          sysAudioStartAligned = true;
+          const offsetUs = startTsUs - firstVideoTsUs;
+          if (offsetUs > 12_000) {
+            const padFrames = Math.min(
+              audioSampleRate * 2,
+              Math.round((offsetUs / 1_000_000) * audioSampleRate)
+            );
+            for (let i = 0; i < padFrames; i += 1) {
+              sysFifoL.push(0);
+              sysFifoR.push(0);
+            }
+            sysPushedSamplesAtTargetSr += padFrames;
+            sysResampler.hasPrev = false;
+          } else if (offsetUs < -12_000) {
+            const skipSrcFrames = Math.round(((-offsetUs) / 1_000_000) * sr);
+            if (skipSrcFrames >= totalSrcFrames) {
+              return;
+            }
+            startFrame = Math.max(0, skipSrcFrames);
+          }
+        } else {
+          const expectedTsUs =
+            firstVideoTsUs + Math.round((sysPushedSamplesAtTargetSr / audioSampleRate) * 1_000_000);
+          const gapUs = startTsUs - expectedTsUs;
+          if (gapUs > 45_000) {
+            const padFrames = Math.min(
+              audioSampleRate * 2,
+              Math.round((gapUs / 1_000_000) * audioSampleRate)
+            );
+            for (let i = 0; i < padFrames; i += 1) {
+              sysFifoL.push(0);
+              sysFifoR.push(0);
+            }
+            sysPushedSamplesAtTargetSr += padFrames;
+            sysResampler.hasPrev = false;
+          } else if (gapUs < -45_000) {
+            const skipSrcFrames = Math.round(((-gapUs) / 1_000_000) * sr);
+            if (skipSrcFrames >= totalSrcFrames) {
+              return;
+            }
+            startFrame = Math.max(0, skipSrcFrames);
+            sysResampler.hasPrev = false;
+          }
+        }
+
+        const pushed = resampleInterleavedToStereo(
+          samples,
+          startFrame,
+          sr,
+          chCount,
+          sysFifoL,
+          sysFifoR
+        );
+        sysPushedSamplesAtTargetSr += pushed;
+      };
+
+      const flushPendingSysChunksOnVideoOrigin = () => {
+        if (pendingSysChunks.length === 0 || firstVideoTsUs === null) return;
+        const queued = pendingSysChunks.splice(0, pendingSysChunks.length);
+        for (const item of queued) {
+          appendAlignedSystemChunk(item.sr, item.ch, item.startTsUs, item.samples);
+        }
+        drainEncodeAudioBlocks(false);
+      };
+
+      const routeSystemAudioToFallbackGraph = (
+        sr: number,
+        ch: number,
+        samples: Float32Array
+      ) => {
+        if (!fallbackAudioReady || !audioCtx || !mixerGain) return;
+        const chCount = Math.max(1, ch);
+        const frames = Math.floor(samples.length / chCount);
+        if (frames <= 0 || sr <= 0) return;
+
+        try {
+          if (audioCtx.state === 'suspended') {
+            void audioCtx.resume().catch(() => {});
+          }
+          const buf = audioCtx.createBuffer(Math.min(2, chCount), frames, sr);
+          if (chCount === 1) {
+            buf.getChannelData(0).set(samples.subarray(0, frames));
+          } else {
+            const c0 = buf.getChannelData(0);
+            const c1 = buf.getChannelData(1);
+            for (let i = 0; i < frames; i += 1) {
+              const base = i * chCount;
+              c0[i] = samples[base];
+              c1[i] = samples[base + 1];
+            }
+          }
+          const srcNode = audioCtx.createBufferSource();
+          srcNode.buffer = buf;
+          srcNode.connect(mixerGain);
+          const now = audioCtx.currentTime;
+          if (nextFallbackAudioTime < now - 0.12 || nextFallbackAudioTime > now + 0.45) {
+            nextFallbackAudioTime = now + 0.02;
+          }
+          const startAt = Math.max(now + 0.004, nextFallbackAudioTime);
+          srcNode.start(startAt);
+          nextFallbackAudioTime = startAt + frames / sr;
+        } catch {
+          // Ignore secondary fallback audio scheduling error
+        }
+      };
+
+      const pollSystemAudioOnce = async () => {
+        if (
+          sysAudioInFlight ||
+          !hasSysAudio ||
+          !kadrDesktop.pollNativeAudioChunk ||
+          !nativeSessionActiveRef.current ||
+          nativePausedRef.current
+        ) {
+          return;
+        }
+        sysAudioInFlight = true;
+        try {
+          const raw = await kadrDesktop.pollNativeAudioChunk();
+          const bytes = toUint8Array(raw);
+          if (bytes.byteLength < 20) return;
+          const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          const sr = dv.getUint32(0, true);
+          const ch = dv.getUint32(4, true);
+          const tsLo = dv.getUint32(8, true);
+          const tsHi = dv.getUint32(12, true);
+          const startTsUs = tsHi * 4294967296 + tsLo;
+          const sampleBytes = bytes.byteLength - 16;
+          const floatCount = Math.floor(sampleBytes / 4);
+          if (sr <= 0 || ch <= 0 || floatCount <= 0) return;
+
+          const samples = new Float32Array(floatCount);
+          if ((bytes.byteOffset + 16) % 4 === 0) {
+            samples.set(new Float32Array(bytes.buffer, bytes.byteOffset + 16, floatCount));
+          } else {
+            for (let i = 0; i < floatCount; i += 1) {
+              samples[i] = dv.getFloat32(16 + i * 4, true);
+            }
+          }
+
+          if (!webCodecsBroken && webCodecsProfile) {
+            appendAlignedSystemChunk(sr, ch, startTsUs, samples);
+            drainEncodeAudioBlocks(false);
+          } else {
+            routeSystemAudioToFallbackGraph(sr, ch, samples);
+          }
+        } catch {
+          // Ignore transient audio poll error
+        } finally {
+          sysAudioInFlight = false;
+        }
+      };
+
       if (webCodecsProfile) {
         const targetVideoBps = computeTargetBitrate({
           width: captureInfo.width,
@@ -781,7 +1149,10 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           });
         }
 
-        const defaultAudioDurUs = Math.max(1000, Math.round((2048 / audioSampleRate) * 1_000_000));
+        const defaultAudioDurUs = Math.max(
+          1000,
+          Math.round((AUDIO_BLOCK_FRAMES / audioSampleRate) * 1_000_000)
+        );
 
         videoEncoder = new VideoEncoder({
           output: (chunk, meta) => {
@@ -824,7 +1195,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             bitrate: targetVideoBps,
             framerate: options.fps,
             latencyMode: 'realtime',
-            hardwareAcceleration: 'no-preference',
+            hardwareAcceleration: webCodecsProfile.hardwareAcceleration,
             ...(webCodecsProfile.container === 'mp4'
               ? ({ avc: { format: 'avc' } } as Partial<VideoEncoderConfig>)
               : {}),
@@ -847,7 +1218,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           }
         }
 
-        if (!webCodecsBroken && webCodecsProfile.audioCodec && audioCtx && mixerGain && silentSink) {
+        if (!webCodecsBroken && webCodecsProfile.audioCodec && hasAnyAudio) {
           audioEncoder = new AudioEncoder({
             output: (chunk, meta) => {
               if (webCodecsBroken) return;
@@ -886,48 +1257,97 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             bitrate: targetAudioBps,
           });
 
-          scriptProc = audioCtx.createScriptProcessor(2048, 2, 2);
-          scriptProcRef.current = scriptProc;
-          scriptProc.onaudioprocess = (ev) => {
-            if (
-              !nativeSessionActiveRef.current ||
-              nativePausedRef.current ||
-              !audioEncoder ||
-              audioEncoder.state !== 'configured'
-            ) {
-              return;
-            }
-            const inBuf = ev.inputBuffer;
-            const n = inBuf.length;
-            const chCount = Math.min(2, inBuf.numberOfChannels);
-            const planar = new Float32Array(n * 2);
-            planar.set(inBuf.getChannelData(0), 0);
-            if (chCount > 1) {
-              planar.set(inBuf.getChannelData(1), n);
+          if (hasMicAudio && audioCtx && mixerGain && silentSink) {
+            const attachMicScriptFallback = () => {
+              if (!audioCtx || !mixerGain || !silentSink || scriptProc || !nativeSessionActiveRef.current) {
+                return;
+              }
+              scriptProc = audioCtx.createScriptProcessor(1024, 2, 2);
+              scriptProcRef.current = scriptProc;
+              scriptProc.onaudioprocess = (ev) => {
+                if (
+                  !nativeSessionActiveRef.current ||
+                  nativePausedRef.current ||
+                  !audioEncoder ||
+                  audioEncoder.state !== 'configured' ||
+                  firstVideoTsUs === null
+                ) {
+                  return;
+                }
+                const inBuf = ev.inputBuffer;
+                const n = inBuf.length;
+                const chCount = Math.min(2, inBuf.numberOfChannels);
+                const l = inBuf.getChannelData(0);
+                const r = chCount > 1 ? inBuf.getChannelData(1) : l;
+                for (let i = 0; i < n; i += 1) {
+                  micFifoL.push(l[i]);
+                  micFifoR.push(r[i]);
+                }
+                drainEncodeAudioBlocks(false);
+              };
+              mixerGain.connect(scriptProc);
+              scriptProc.connect(silentSink);
+            };
+
+            if (typeof AudioWorkletNode !== 'undefined' && audioCtx.audioWorklet) {
+              const workletCode = `
+                class ZoomixMicPcmProcessor extends AudioWorkletProcessor {
+                  process(inputs) {
+                    const input = inputs[0];
+                    if (input && input.length > 0 && input[0] && input[0].length > 0) {
+                      const left = new Float32Array(input[0]);
+                      const right = input.length > 1 && input[1] ? new Float32Array(input[1]) : new Float32Array(left);
+                      this.port.postMessage({ l: left, r: right }, [left.buffer, right.buffer]);
+                    }
+                    return true;
+                  }
+                }
+                registerProcessor('zoomix-mic-pcm', ZoomixMicPcmProcessor);
+              `;
+              audioWorkletUrl = URL.createObjectURL(
+                new Blob([workletCode], { type: 'application/javascript' })
+              );
+              void audioCtx.audioWorklet
+                .addModule(audioWorkletUrl)
+                .then(() => {
+                  if (!nativeSessionActiveRef.current || !audioCtx || !mixerGain || !silentSink) {
+                    return;
+                  }
+                  const node = new AudioWorkletNode(audioCtx, 'zoomix-mic-pcm', {
+                    numberOfInputs: 1,
+                    numberOfOutputs: 1,
+                    channelCount: 2,
+                    channelCountMode: 'explicit',
+                  });
+                  node.port.onmessage = (ev: MessageEvent<{ l: Float32Array; r: Float32Array }>) => {
+                    if (
+                      !nativeSessionActiveRef.current ||
+                      nativePausedRef.current ||
+                      !audioEncoder ||
+                      audioEncoder.state !== 'configured' ||
+                      firstVideoTsUs === null
+                    ) {
+                      return;
+                    }
+                    const { l, r } = ev.data || {};
+                    if (!l || l.length === 0) return;
+                    for (let i = 0; i < l.length; i += 1) {
+                      micFifoL.push(l[i]);
+                      micFifoR.push(r && r.length === l.length ? r[i] : l[i]);
+                    }
+                    drainEncodeAudioBlocks(false);
+                  };
+                  mixerGain.connect(node);
+                  node.connect(silentSink);
+                  audioWorkletNode = node;
+                })
+                .catch(() => {
+                  attachMicScriptFallback();
+                });
             } else {
-              planar.set(inBuf.getChannelData(0), n);
+              attachMicScriptFallback();
             }
-            const tsUs = Math.round((totalAudioFrames / audioSampleRate) * 1_000_000);
-            totalAudioFrames += n;
-            const audioData = new AudioData({
-              format: 'f32-planar',
-              sampleRate: audioSampleRate,
-              numberOfFrames: n,
-              numberOfChannels: 2,
-              timestamp: tsUs,
-              data: planar,
-            });
-            try {
-              audioEncoder.encode(audioData);
-              encodedAudioChunksInput += 1;
-            } catch {
-              // Ignore
-            } finally {
-              audioData.close();
-            }
-          };
-          mixerGain.connect(scriptProc);
-          scriptProc.connect(silentSink);
+          }
         }
 
         if (webCodecsBroken) {
@@ -935,6 +1355,12 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         }
       } else {
         ensureFallbackRecorder(captureInfo.width, captureInfo.height);
+      }
+
+      if (hasSysAudio && kadrDesktop.pollNativeAudioChunk) {
+        audioPollTimer = window.setInterval(() => {
+          void pollSystemAudioOnce();
+        }, 18);
       }
 
       if (webcamRecorder) {
@@ -959,6 +1385,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
       let lastSeq = 0;
       let encodedFrameCount = 0;
       let finalizing = false;
+      const maxEncodeQueue = options.fps >= 120 ? 12 : options.fps >= 60 ? 10 : 8;
 
       const processCapturedFrameBytes = (bytes: Uint8Array): boolean => {
         if (bytes.byteLength < 24) return false;
@@ -981,15 +1408,17 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           lastSeq = seq;
           const pixels = bytes.subarray(24, 24 + needed);
 
-          // Keep one latest-frame snapshot in case WebCodecs fails cleanly mid-session or on instant stop
-          if (!latestFrameSnapshot || latestFrameSnapshot.pixels.byteLength !== needed) {
-            latestFrameSnapshot = { w, h, fmtByte, pixels: new Uint8Array(needed) };
-          } else {
-            latestFrameSnapshot.w = w;
-            latestFrameSnapshot.h = h;
-            latestFrameSnapshot.fmtByte = fmtByte;
+          // Avoid copying multi-megabyte snapshots on every frame once WebCodecs is actively encoding
+          if (encodedFrameCount === 0 || webCodecsBroken || !webCodecsProfile) {
+            if (!latestFrameSnapshot || latestFrameSnapshot.pixels.byteLength !== needed) {
+              latestFrameSnapshot = { w, h, fmtByte, pixels: new Uint8Array(needed) };
+            } else {
+              latestFrameSnapshot.w = w;
+              latestFrameSnapshot.h = h;
+              latestFrameSnapshot.fmtByte = fmtByte;
+            }
+            latestFrameSnapshot.pixels.set(pixels);
           }
-          latestFrameSnapshot.pixels.set(pixels);
 
           if (firstVideoTsUs === null) {
             firstVideoTsUs = tsUs;
@@ -997,11 +1426,12 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               0,
               performance.now() - startTimeRef.current - pausedAccumRef.current
             );
+            flushPendingSysChunksOnVideoOrigin();
           }
           const relVideoTsUs = Math.max(0, tsUs - firstVideoTsUs);
 
           if (!webCodecsBroken && videoEncoder && videoEncoder.state === 'configured') {
-            if (videoEncoder.encodeQueueSize < 8) {
+            if (videoEncoder.encodeQueueSize < maxEncodeQueue) {
               const safeVideoTsUs =
                 relVideoTsUs > lastEncodedVideoTsUs
                   ? relVideoTsUs
@@ -1075,6 +1505,30 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           }
         }
 
+        if (!isCancellingRef.current && hasSysAudio && kadrDesktop.pollNativeAudioChunk) {
+          try {
+            await pollSystemAudioOnce();
+          } catch {
+            // ignore
+          }
+        }
+        if (!isCancellingRef.current && !webCodecsBroken && webCodecsProfile) {
+          drainEncodeAudioBlocks(true);
+        }
+
+        if (audioWorkletNode) {
+          try {
+            audioWorkletNode.port.onmessage = null;
+            audioWorkletNode.disconnect();
+          } catch {
+            // ignore
+          }
+          audioWorkletNode = null;
+        }
+        if (audioWorkletUrl) {
+          URL.revokeObjectURL(audioWorkletUrl);
+          audioWorkletUrl = null;
+        }
         if (scriptProc) {
           try {
             scriptProc.disconnect();
@@ -1346,7 +1800,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
 
       nativeStopFnRef.current = finalizeSession;
 
-      const targetFrameIntervalMs = Math.max(4, 1000 / Math.max(15, options.fps));
+      const targetFrameIntervalMs = Math.max(2, Math.floor(1000 / (Math.max(15, options.fps) * 1.6)));
       const tickFrameLoop = async () => {
         if (frameLoopStopped || !nativeSessionActiveRef.current) return;
         const loopStarted = performance.now();

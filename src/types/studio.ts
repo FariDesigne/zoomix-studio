@@ -290,7 +290,7 @@ export interface ExportCodecOption {
   id: string;
   label: string;
   mimeType: string;
-  extension: 'webm' | 'mp4';
+  extension: 'webm' | 'mp4' | 'gif';
   supported: boolean;
   codecString?: string;
 }

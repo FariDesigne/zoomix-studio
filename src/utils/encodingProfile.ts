@@ -280,12 +280,11 @@ export function getSupportedExportCodecs(
       codecString: 'avc1.640034',
     },
     {
-      id: 'mp4-hevc',
-      label: 'MP4 · H.265 (HEVC)',
-      mimeType: 'video/mp4;codecs=hvc1.1.6.L153.B0,mp4a.40.2',
-      extension: 'mp4',
-      supported: hasWebCodecs,
-      codecString: 'hvc1.1.6.L153.B0',
+      id: 'gif',
+      label: 'GIF',
+      mimeType: 'image/gif',
+      extension: 'gif',
+      supported: true,
     },
     {
       id: 'webm-vp9',
@@ -380,8 +379,9 @@ async function findSupportedVideoConfig(
 
   const hwModes: HardwareAcceleration[] = ['prefer-hardware', 'no-preference'];
 
-  for (const codec of candidates) {
-    for (const hardwareAcceleration of hwModes) {
+  // Outer loop on hwModes ensures hardware acceleration is checked across ALL codec levels before software fallback
+  for (const hardwareAcceleration of hwModes) {
+    for (const codec of candidates) {
       const cfg: ExtendedVideoEncoderConfig = {
         ...base,
         ...extra,
@@ -395,6 +395,7 @@ async function findSupportedVideoConfig(
             ...cfg,
             ...(res.config || {}),
             ...(extra || {}),
+            hardwareAcceleration,
           };
         }
       } catch {
@@ -613,14 +614,12 @@ export async function probeWebCodecsExportCodecs(params: {
     return getSupportedExportCodecs();
   }
 
-  const [h264, hevc, vp9, vp8] = await Promise.all([
+  const [h264, vp9, vp8] = await Promise.all([
     resolveWebCodecsVideoProfile({ ...params, codecId: 'mp4-h264' }),
-    resolveWebCodecsVideoProfile({ ...params, codecId: 'mp4-hevc' }),
     resolveWebCodecsVideoProfile({ ...params, codecId: 'webm-vp9' }),
     resolveWebCodecsVideoProfile({ ...params, codecId: 'webm-vp8' }),
   ]);
 
-  const hevcExact = hevc && hevc.codecId === 'mp4-hevc' ? hevc : null;
   const h264Exact = h264 && h264.codecId === 'mp4-h264' ? h264 : null;
   const vp9Exact = vp9 && vp9.codecId === 'webm-vp9' ? vp9 : null;
   const vp8Exact = vp8 && vp8.codecId === 'webm-vp8' ? vp8 : null;
@@ -635,12 +634,11 @@ export async function probeWebCodecsExportCodecs(params: {
       codecString: h264Exact?.encoderConfig.codec,
     },
     {
-      id: 'mp4-hevc',
-      label: 'MP4 · H.265 (HEVC)',
-      mimeType: `video/mp4;codecs=${hevcExact?.encoderConfig.codec || 'hvc1.1.6.L153.B0'},mp4a.40.2`,
-      extension: 'mp4',
-      supported: Boolean(hevcExact),
-      codecString: hevcExact?.encoderConfig.codec,
+      id: 'gif',
+      label: 'GIF',
+      mimeType: 'image/gif',
+      extension: 'gif',
+      supported: true,
     },
     {
       id: 'webm-vp9',
@@ -683,15 +681,10 @@ export function resolveExportMimeType(
 }
 
 export function getDefaultExportResolutionForSource(
-  source: Pick<VideoSource, 'width' | 'height' | 'capturedQuality'>,
-  isPro: boolean
+  _source: Pick<VideoSource, 'width' | 'height' | 'capturedQuality'>,
+  _isPro: boolean
 ): ExportResolutionTier {
-  if (!isPro) return '720p';
-  const maxEdge = Math.max(source.width || 0, source.height || 0);
-  if (maxEdge > 2200) {
-    return '4k';
-  }
-  return '1080p';
+  return '720p';
 }
 
 const QUALITY_RANK: Record<RecordingQuality, number> = {
