@@ -383,7 +383,8 @@ fn start_system_audio_loopback(
                 let gap_frames = ((gap_us.saturating_mul(sample_rate as u64)) / 1_000_000) as usize;
                 let gap_samples = gap_frames.saturating_mul(ch_usize);
                 if gap_samples > 0 && g.samples.len() + gap_samples <= max_samples {
-                    g.samples.resize(g.samples.len() + gap_samples, 0.0);
+                    let new_len = g.samples.len() + gap_samples;
+                    g.samples.resize(new_len, 0.0);
                 }
             }
         }
