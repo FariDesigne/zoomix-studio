@@ -1124,11 +1124,15 @@ mod win_impl {
                     let mut f32_scratch: Vec<f32> = Vec::with_capacity(4096);
                     let err_fn = |_err: cpal::StreamError| {};
 
-                    let push_cb = |raw_f32: &[f32],
-                                   resampler: &mut InlineResampler,
-                                   queue: &Mutex<VecDeque<AudioChunkItem>>,
-                                   timing: &Mutex<Option<SessionTiming>>,
-                                   paused: &AtomicBool| {
+                    fn push_direct_audio_chunk(
+                        raw_f32: &[f32],
+                        sample_rate: u32,
+                        channels: usize,
+                        resampler: &mut InlineResampler,
+                        queue: &Mutex<VecDeque<AudioChunkItem>>,
+                        timing: &Mutex<Option<SessionTiming>>,
+                        paused: &AtomicBool,
+                    ) {
                         if paused.load(Ordering::Relaxed) || raw_f32.is_empty() {
                             return;
                         }
@@ -1159,7 +1163,7 @@ mod win_impl {
                             start_ts_us,
                             stereo_48k,
                         });
-                    };
+                    }
 
                     let stream_res = match sample_format {
                         cpal::SampleFormat::F32 => {
@@ -1169,7 +1173,15 @@ mod win_impl {
                             device.build_input_stream(
                                 &stream_cfg,
                                 move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                                    push_cb(data, &mut resampler, &q, &t, &p);
+                                    push_direct_audio_chunk(
+                                        data,
+                                        sample_rate,
+                                        channels,
+                                        &mut resampler,
+                                        &q,
+                                        &t,
+                                        &p,
+                                    );
                                 },
                                 err_fn,
                                 None,
@@ -1184,7 +1196,15 @@ mod win_impl {
                                 move |data: &[i16], _: &cpal::InputCallbackInfo| {
                                     f32_scratch.clear();
                                     f32_scratch.extend(data.iter().map(|&s| (s as f32) / 32768.0));
-                                    push_cb(&f32_scratch, &mut resampler, &q, &t, &p);
+                                    push_direct_audio_chunk(
+                                        &f32_scratch,
+                                        sample_rate,
+                                        channels,
+                                        &mut resampler,
+                                        &q,
+                                        &t,
+                                        &p,
+                                    );
                                 },
                                 err_fn,
                                 None,
@@ -1200,7 +1220,15 @@ mod win_impl {
                                     f32_scratch.clear();
                                     f32_scratch
                                         .extend(data.iter().map(|&s| (s as f32) / 2_147_483_648.0));
-                                    push_cb(&f32_scratch, &mut resampler, &q, &t, &p);
+                                    push_direct_audio_chunk(
+                                        &f32_scratch,
+                                        sample_rate,
+                                        channels,
+                                        &mut resampler,
+                                        &q,
+                                        &t,
+                                        &p,
+                                    );
                                 },
                                 err_fn,
                                 None,
@@ -1217,7 +1245,15 @@ mod win_impl {
                                     f32_scratch.extend(
                                         data.iter().map(|&s| ((s as f32) - 32768.0) / 32768.0),
                                     );
-                                    push_cb(&f32_scratch, &mut resampler, &q, &t, &p);
+                                    push_direct_audio_chunk(
+                                        &f32_scratch,
+                                        sample_rate,
+                                        channels,
+                                        &mut resampler,
+                                        &q,
+                                        &t,
+                                        &p,
+                                    );
                                 },
                                 err_fn,
                                 None,
@@ -2111,7 +2147,7 @@ mod win_impl {
                     // Pull latest frame from WGC hub if newer arrived
                     let mut source_closed = false;
                     {
-                        let mut guard = raw_hub_enc.slot.lock().unwrap_or_else(|e| e.into_inner());
+                        let guard = raw_hub_enc.slot.lock().unwrap_or_else(|e| e.into_inner());
                         if guard.closed {
                             source_closed = true;
                         } else if guard.seq > last_seq && !guard.bgra.is_empty() {
