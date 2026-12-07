@@ -65,7 +65,7 @@ export interface ExportConfig {
   exportDir?: string | null;
 }
 
-const MAX_IN_FLIGHT_FRAMES = 6;
+const MAX_IN_FLIGHT_FRAMES = 8;
 const MAX_GIF_IN_FLIGHT_FRAMES = 4;
 const EXPORT_AUDIO_SAMPLE_RATE = 48000;
 const EXPORT_DIR_STORAGE_KEY = 'zoomix_export_dir_v1';
@@ -609,11 +609,13 @@ export function useVideoExporter() {
           mediaRefs.sample = sc;
         } else {
           const vid = document.createElement('video');
-          vid.src = source.url;
           vid.playsInline = true;
-          vid.crossOrigin = 'anonymous';
+          if (source.url.startsWith('http://') || source.url.startsWith('https://')) {
+            vid.crossOrigin = 'anonymous';
+          }
           vid.preload = 'auto';
           vid.muted = true;
+          vid.src = source.url;
           mediaRefs.video = vid;
 
           await new Promise<void>((resolve, reject) => {
@@ -626,7 +628,9 @@ export function useVideoExporter() {
           if (!layer.visible) continue;
           if (layer.kind === 'image' && layer.url) {
             const img = new Image();
-            img.crossOrigin = 'anonymous';
+            if (layer.url.startsWith('http://') || layer.url.startsWith('https://')) {
+              img.crossOrigin = 'anonymous';
+            }
             await new Promise<void>((resolve) => {
               img.onload = () => resolve();
               img.onerror = () => resolve();
@@ -635,12 +639,14 @@ export function useVideoExporter() {
             exportOverlayDrawables[layer.id] = img;
           } else if ((layer.kind === 'video' || (layer.kind === 'webcam' && layer.url)) && layer.url) {
             const vid = document.createElement('video');
-            vid.src = layer.url;
             vid.playsInline = true;
-            vid.crossOrigin = 'anonymous';
+            if (layer.url.startsWith('http://') || layer.url.startsWith('https://')) {
+              vid.crossOrigin = 'anonymous';
+            }
             vid.preload = 'auto';
             vid.loop = layer.loop !== false;
             vid.muted = true;
+            vid.src = layer.url;
             await new Promise<void>((resolve) => {
               const t = window.setTimeout(resolve, 2500);
               vid.onloadeddata = () => {

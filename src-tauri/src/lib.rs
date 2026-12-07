@@ -10,9 +10,14 @@ use std::time::Duration;
 #[cfg(not(windows))]
 use tauri::{PhysicalSize, Position, Size};
 
+#[cfg(windows)]
+mod local_media_server;
+#[cfg(windows)]
+mod mf_recorder;
 mod native_capture;
 use native_capture::{
-    DesktopCaptureSourceDto, NativeCaptureInfo, NativeCaptureState, StartNativeCaptureOptions,
+    DesktopCaptureSourceDto, NativeCaptureInfo, NativeCaptureState, NativeRecordingResult,
+    StartNativeCaptureOptions,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1918,11 +1923,14 @@ fn list_capture_sources() -> Vec<DesktopCaptureSourceDto> {
 }
 
 #[tauri::command]
-fn start_native_capture(
+async fn start_native_capture(
     capture_state: State<'_, NativeCaptureState>,
     options: StartNativeCaptureOptions,
 ) -> Result<NativeCaptureInfo, String> {
-    native_capture::start_capture_platform(&capture_state, &options)
+    let st = capture_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || native_capture::start_capture_platform(&st, &options))
+        .await
+        .map_err(|e| format!("Failed to start capture task: {e}"))?
 }
 
 #[tauri::command]
@@ -1932,9 +1940,13 @@ fn pause_native_capture(capture_state: State<'_, NativeCaptureState>, paused: bo
 }
 
 #[tauri::command]
-fn stop_native_capture(capture_state: State<'_, NativeCaptureState>) -> bool {
-    capture_state.stop();
-    true
+async fn stop_native_capture(
+    capture_state: State<'_, NativeCaptureState>,
+) -> Result<Option<NativeRecordingResult>, String> {
+    let st = capture_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || st.stop_and_finish())
+        .await
+        .map_err(|e| format!("Failed to stop capture task: {e}"))?
 }
 
 #[tauri::command]

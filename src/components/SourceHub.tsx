@@ -109,8 +109,26 @@ export const SourceHub: React.FC<SourceHubProps> = ({
   const [includeSystemAudio, setIncludeSystemAudio] = useState(true);
   const [includeMicAudio, setIncludeMicAudio] = useState(false);
   const [includeWindowPopups, setIncludeWindowPopups] = useState(true);
-  const [fps, setFps] = useState<30 | 60 | 120>(30);
-  const [quality, setQuality] = useState<RecordingQuality>('medium');
+  const [fps, setFps] = useState<30 | 60 | 120>(() => {
+    if (!isPro || typeof window === 'undefined') return 30;
+    try {
+      const saved = Number(window.localStorage.getItem('zoomix_rec_fps_v1'));
+      if (saved === 60 || saved === 120) return saved;
+    } catch {
+      // ignore storage read error
+    }
+    return 30;
+  });
+  const [quality, setQuality] = useState<RecordingQuality>(() => {
+    if (!isPro || typeof window === 'undefined') return 'medium';
+    try {
+      const saved = window.localStorage.getItem('zoomix_rec_quality_v1');
+      if (saved === 'medium' || saved === 'good' || saved === 'excellent') return saved;
+    } catch {
+      // ignore storage read error
+    }
+    return 'medium';
+  });
   const [rightStudioTab, setRightStudioTab] = useState<'cursor' | 'overlay'>('cursor');
   const [isDragging, setIsDragging] = useState(false);
   const [showCapturePicker, setShowCapturePicker] = useState(false);
@@ -155,6 +173,19 @@ export const SourceHub: React.FC<SourceHubProps> = ({
     if (!isPro) {
       setQuality('medium');
       setFps(30);
+    } else if (typeof window !== 'undefined') {
+      try {
+        const savedQuality = window.localStorage.getItem('zoomix_rec_quality_v1');
+        if (savedQuality === 'medium' || savedQuality === 'good' || savedQuality === 'excellent') {
+          setQuality(savedQuality);
+        }
+        const savedFps = Number(window.localStorage.getItem('zoomix_rec_fps_v1'));
+        if (savedFps === 30 || savedFps === 60 || savedFps === 120) {
+          setFps(savedFps);
+        }
+      } catch {
+        // ignore storage read error
+      }
     }
   }, [isPro]);
 
@@ -460,6 +491,11 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                               onRequirePro(`${t.recordingQualityLabel}: ${item.label}`);
                             } else {
                               setQuality(item.id);
+                              try {
+                                window.localStorage.setItem('zoomix_rec_quality_v1', item.id);
+                              } catch {
+                                // ignore storage write error
+                              }
                             }
                           }}
                           className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${
@@ -511,6 +547,11 @@ export const SourceHub: React.FC<SourceHubProps> = ({
                             onRequirePro(`${t.fpsLabel}: ${val} fps`);
                           } else {
                             setFps(val);
+                            try {
+                              window.localStorage.setItem('zoomix_rec_fps_v1', String(val));
+                            } catch {
+                              // ignore storage write error
+                            }
                           }
                         }}
                         className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono-tabular rounded-md transition-colors cursor-pointer whitespace-nowrap ${

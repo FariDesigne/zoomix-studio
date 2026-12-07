@@ -147,23 +147,23 @@ export function computeTargetBitrate(params: {
   const pixels = safeW * safeH;
   const ref1080p = 1920 * 1080;
 
-  // Sub-linear area & high-FPS scaling so 1080p/Source/4K @ 30/60/120fps keep crisp UI text without stalling
-  const areaFactor = Math.pow(pixels / ref1080p, 0.78);
-  const fpsFactor = params.fps >= 120 ? 2.1 : params.fps >= 60 ? 1.48 : 1.0;
+  // Sub-linear area & high-FPS scaling so 720p/1080p/4K @ 30/60/120fps preserve razor-sharp UI text and fast motion
+  const areaFactor = Math.pow(pixels / ref1080p, 0.72);
+  const fpsFactor = params.fps >= 120 ? 2.05 : params.fps >= 60 ? 1.45 : 1.0;
   const qualityFactor =
-    params.quality === 'excellent' ? 2.15 : params.quality === 'good' ? 1.4 : 1.22;
+    params.quality === 'excellent' ? 1.08 : params.quality === 'good' ? 1.0 : 0.94;
   const codecFactor =
     params.codecKind === 'hevc'
-      ? 0.74
+      ? 0.78
       : params.codecKind === 'vp9'
-      ? 0.86
+      ? 0.88
       : params.codecKind === 'h264'
       ? 1.04
-      : 1.15;
+      : 1.12;
 
-  const base1080p30Bps = 14_000_000;
+  const base1080p30Bps = 20_000_000;
   const rawBps = base1080p30Bps * areaFactor * fpsFactor * qualityFactor * codecFactor;
-  const clamped = Math.max(6_500_000, Math.min(110_000_000, rawBps));
+  const clamped = Math.max(10_000_000, Math.min(110_000_000, rawBps));
   return Math.round(clamped / 100_000) * 100_000;
 }
 
@@ -681,9 +681,16 @@ export function resolveExportMimeType(
 }
 
 export function getDefaultExportResolutionForSource(
-  _source: Pick<VideoSource, 'width' | 'height' | 'capturedQuality'>,
-  _isPro: boolean
+  source: Pick<VideoSource, 'width' | 'height' | 'capturedQuality'>,
+  isPro: boolean
 ): ExportResolutionTier {
+  if (!isPro) return '720p';
+  if (source.capturedQuality === 'excellent') return '4k';
+  if (source.capturedQuality === 'good') return '1080p';
+  if (source.capturedQuality === 'medium') return '720p';
+  const maxEdge = Math.max(source.width || 0, source.height || 0);
+  if (maxEdge >= 2500) return '4k';
+  if (maxEdge >= 1600) return '1080p';
   return '720p';
 }
 

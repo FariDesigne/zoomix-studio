@@ -8,6 +8,7 @@ export interface StartNativeCaptureOptions {
   quality: string;
   includeCursor: boolean;
   includeSystemAudio: boolean;
+  includeMicAudio?: boolean;
   includeWindowPopups: boolean;
 }
 
@@ -16,7 +17,19 @@ export interface NativeCaptureInfo {
   height: number;
   pixelFormat: 'bgra' | 'rgba' | string;
   hasSystemAudio: boolean;
+  hasMicAudio?: boolean;
+  directToDisk?: boolean;
   isScreen: boolean;
+}
+
+export interface NativeRecordingResult {
+  filePath: string;
+  streamUrl: string;
+  width: number;
+  height: number;
+  durationSec: number;
+  hasAudio: boolean;
+  firstVideoTsUs: number;
 }
 
 export interface ExportDirState {
@@ -28,6 +41,7 @@ export interface DesktopBridgeApi {
   isElectron?: boolean;
   isTauri?: boolean;
   isDesktop?: boolean;
+  getDesktopPlatform?: () => Promise<'windows' | 'macos' | 'linux' | string>;
   getCursorNormalized?: () => Promise<{
     x: number;
     y: number;
@@ -41,7 +55,7 @@ export interface DesktopBridgeApi {
   listCaptureSources?: () => Promise<DesktopCaptureSource[]>;
   startNativeCapture?: (options: StartNativeCaptureOptions) => Promise<NativeCaptureInfo>;
   pauseNativeCapture?: (paused: boolean) => Promise<boolean>;
-  stopNativeCapture?: () => Promise<boolean>;
+  stopNativeCapture?: () => Promise<NativeRecordingResult | boolean | null>;
   pollNativeCaptureFrame?: (lastSeq: number) => Promise<ArrayBuffer>;
   pollNativeAudioChunk?: () => Promise<ArrayBuffer>;
   getExportDirState?: () => Promise<ExportDirState>;
@@ -78,6 +92,7 @@ export function initTauriDesktopBridge(): void {
     isTauri: true,
     isDesktop: true,
     isElectron: false,
+    getDesktopPlatform: () => invoke<string>('get_desktop_platform'),
     startCursorTracker: (cursorConfig?: CursorConfig) =>
       invoke<boolean>('start_cursor_tracker', { cursorConfig: cursorConfig ?? null }),
     setCursorTrackerPaused: (paused: boolean) =>
@@ -94,7 +109,8 @@ export function initTauriDesktopBridge(): void {
       invoke<NativeCaptureInfo>('start_native_capture', { options }),
     pauseNativeCapture: (paused: boolean) =>
       invoke<boolean>('pause_native_capture', { paused }),
-    stopNativeCapture: () => invoke<boolean>('stop_native_capture'),
+    stopNativeCapture: () =>
+      invoke<NativeRecordingResult | null>('stop_native_capture'),
     pollNativeCaptureFrame: (lastSeq: number) =>
       invoke<ArrayBuffer>('poll_native_capture_frame', { lastSeq }),
     pollNativeAudioChunk: () => invoke<ArrayBuffer>('poll_native_audio_chunk'),

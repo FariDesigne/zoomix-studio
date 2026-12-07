@@ -1203,6 +1203,11 @@ export default function App() {
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !source || source.origin === 'sample') return;
+    if (source.url.startsWith('http://') || source.url.startsWith('https://')) {
+      video.crossOrigin = 'anonymous';
+    } else {
+      video.removeAttribute('crossorigin');
+    }
     video.src = source.url;
     video.playbackRate = playbackRate;
     video.muted = isMuted || (Boolean(audioConfig.bgmUrl) && audioConfig.bgmReplaceOriginal);
