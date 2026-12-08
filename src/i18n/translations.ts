@@ -318,6 +318,7 @@ export interface Translations {
   removeBgImage: string;
   bgBlurLabel: string;
   bgDimLabel: string;
+  rotateGradientTitle: string;
 
   // Cursor Inspector & Pre-Recording Studio
   cursorPanelTitle: string;
@@ -751,6 +752,7 @@ const ar: Translations = {
   removeBgImage: 'إزالة الصورة',
   bgBlurLabel: 'ضبابية الخلفية',
   bgDimLabel: 'تعتيم الخلفية',
+  rotateGradientTitle: 'تدوير اتجاه التدرج',
 
   cursorPanelTitle: 'شكل الماوس وتأثير النقر أثناء التسجيل',
   cursorPreviewTestHint: 'حرّك وانقر هنا للمعاينة',
@@ -1198,6 +1200,7 @@ const en: Translations = {
   removeBgImage: 'Remove Image',
   bgBlurLabel: 'Background Blur',
   bgDimLabel: 'Dim Overlay',
+  rotateGradientTitle: 'Rotate gradient direction',
 
   cursorPanelTitle: 'Cursor & Click Effects During Capture',
   cursorPreviewTestHint: 'Move & click here to preview',

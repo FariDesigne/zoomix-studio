@@ -25,6 +25,7 @@ import {
   Type,
   ArrowUpRight,
   RotateCcw,
+  RotateCw,
 } from 'lucide-react';
 import { CameraDeviceInfo, WebcamStatus } from '../hooks/useMediaOverlays';
 import { Translations } from '../i18n/translations';
@@ -3003,14 +3004,30 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
               <div className="grid grid-cols-2 gap-2.5">
                 {GRADIENT_PRESETS.map((preset) => {
                   const active = background.gradientId === preset.id;
-                  const cssGrad = `linear-gradient(${preset.angle}deg, ${preset.stops
+                  const displayAngle = active
+                    ? (background.gradientAngle ?? preset.angle)
+                    : preset.angle;
+                  const cssGrad = `linear-gradient(${displayAngle}deg, ${preset.stops
                     .map((s) => `${s.color} ${Math.round(s.offset * 100)}%`)
                     .join(', ')})`;
                   return (
-                    <button
+                    <div
                       key={preset.id}
-                      type="button"
-                      onClick={() => onUpdateBackground({ gradientId: preset.id })}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (!active) {
+                          onUpdateBackground({ gradientId: preset.id, gradientAngle: undefined });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          if (!active) {
+                            onUpdateBackground({ gradientId: preset.id, gradientAngle: undefined });
+                          }
+                        }
+                      }}
                       className={`group rounded-lg p-1.5 border text-start transition-colors cursor-pointer ${
                         active
                           ? 'border-[#4F6EF7] bg-[#4F6EF7]/12 dark:bg-[#1D263B]'
@@ -3018,13 +3035,36 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                       }`}
                     >
                       <div
-                        className="h-11 w-full rounded-md mb-1.5"
+                        className="h-11 w-full rounded-md mb-1.5 transition-all"
                         style={{ background: cssGrad }}
                       />
-                      <span className="block text-[11px] text-[#333740] dark:text-[#CBD5E1] truncate px-0.5">
-                        {lang === 'ar' ? preset.nameAr : preset.nameEn}
-                      </span>
-                    </button>
+                      <div className="flex items-center justify-between gap-1.5 px-0.5">
+                        <span className="text-[11px] text-[#333740] dark:text-[#CBD5E1] truncate">
+                          {lang === 'ar' ? preset.nameAr : preset.nameEn}
+                        </span>
+                        <button
+                          type="button"
+                          title={t.rotateGradientTitle}
+                          aria-label={t.rotateGradientTitle}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const nextAngle =
+                              (Math.round(displayAngle / 45) * 45 + 45) % 360;
+                            onUpdateBackground({
+                              gradientId: preset.id,
+                              gradientAngle: nextAngle,
+                            });
+                          }}
+                          className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#4F6EF7]/60 bg-[#4F6EF7]/15 text-[#3B5BDB] hover:bg-[#4F6EF7] hover:text-white dark:border-[#4F6EF7]/70 dark:bg-[#161D2E] dark:text-[#93C5FD] dark:hover:bg-[#4F6EF7] dark:hover:text-white'
+                              : 'border-[#C9C3B8] bg-[#F7F5F0]/80 text-[#5F6570] hover:border-[#4F6EF7] hover:text-[#3B5BDB] dark:border-[#344263] dark:bg-[#0D101A] dark:text-[#98A2B8] dark:hover:border-[#4F6EF7] dark:hover:text-[#F1F3F8]'
+                          }`}
+                        >
+                          <RotateCw className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
               </div>

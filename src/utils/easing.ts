@@ -298,13 +298,6 @@ export function computeCameraStateAtTime(
         rotateZ = (seg.rotateZ || 0) * zoomBlend;
       }
 
-      if (rippleProgress === null) {
-        const sinceStart = time - seg.startTime;
-        const fallbackDur = 0.65 / safeClickSpeed;
-        if (sinceStart >= 0 && sinceStart <= fallbackDur) {
-          rippleProgress = sinceStart / fallbackDur;
-        }
-      }
       break;
     }
   }
@@ -328,21 +321,12 @@ export function computeCameraStateAtTime(
 
 export function getCursorPositionAtTime(
   time: number,
-  camera: CameraState,
+  _camera: CameraState,
   cursorTrack?: CursorPoint[]
 ): { x: number; y: number; visible: boolean; idleSeconds: number } {
   const tracked = sampleCursorTrack(time, cursorTrack);
   if (tracked.hasTrack) {
     return { x: tracked.x, y: tracked.y, visible: true, idleSeconds: tracked.idleSeconds };
-  }
-
-  if (camera.activeSegment) {
-    return {
-      x: camera.activeSegment.focusX,
-      y: camera.activeSegment.focusY,
-      visible: camera.zoomBlend > 0.08,
-      idleSeconds: 0,
-    };
   }
 
   return { x: 0.5, y: 0.5, visible: false, idleSeconds: 0 };

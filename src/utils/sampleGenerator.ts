@@ -1,4 +1,4 @@
-import { CursorPoint, ZoomSegment } from '../types/studio';
+import { CursorPoint, OverlayEffectSegment, ZoomSegment } from '../types/studio';
 import { applyEasing } from './easing';
 
 export const SAMPLE_DURATION = 10;
@@ -8,14 +8,16 @@ export const SAMPLE_HEIGHT = 720;
 export const SAMPLE_CURSOR_TRACK: CursorPoint[] = [
   { time: 0.0, x: 0.5, y: 0.5 },
   { time: 1.0, x: 0.14, y: 0.32 },
-  { time: 1.5, x: 0.14, y: 0.32, isClick: true },
-  { time: 2.4, x: 0.48, y: 0.48 },
-  { time: 3.6, x: 0.62, y: 0.44, isClick: true },
-  { time: 5.0, x: 0.84, y: 0.19 },
-  { time: 5.7, x: 0.84, y: 0.19, isClick: true },
-  { time: 7.1, x: 0.55, y: 0.52 },
-  { time: 7.7, x: 0.55, y: 0.52, isClick: true },
-  { time: 9.0, x: 0.5, y: 0.5 },
+  { time: 1.4, x: 0.14, y: 0.32, isClick: true },
+  { time: 2.4, x: 0.36, y: 0.2 },
+  { time: 3.4, x: 0.558, y: 0.51 },
+  { time: 4.45, x: 0.558, y: 0.51, isClick: true },
+  { time: 5.5, x: 0.9, y: 0.06 },
+  { time: 5.75, x: 0.9, y: 0.06, isClick: true },
+  { time: 6.4, x: 0.558, y: 0.51 },
+  { time: 7.35, x: 0.54, y: 0.83 },
+  { time: 7.75, x: 0.54, y: 0.83, isClick: true },
+  { time: 9.4, x: 0.5, y: 0.5 },
   { time: 10.0, x: 0.5, y: 0.5 },
 ];
 
@@ -23,36 +25,74 @@ export function createSampleZoomSegments(): ZoomSegment[] {
   return [
     {
       id: 'zoom-sample-1',
-      startTime: 1.1,
-      endTime: 3.4,
-      scale: 1.85,
-      focusX: 0.16,
-      focusY: 0.34,
+      startTime: 0.9,
+      endTime: 3.3,
+      scale: 1.75,
+      focusX: 0.18,
+      focusY: 0.3,
       transitionDuration: 0.55,
       easing: 'cubic',
       followCursor: false,
+      threeDPreset: 'tilt-right',
+      rotateX: 10,
+      rotateY: 18,
+      rotateZ: 2.5,
+      perspective: 0.84,
+      cardScale: 1.65,
     },
     {
       id: 'zoom-sample-2',
-      startTime: 4.8,
-      endTime: 7.0,
-      scale: 2.05,
-      focusX: 0.82,
-      focusY: 0.22,
+      startTime: 3.9,
+      endTime: 6.8,
+      scale: 1.85,
+      focusX: 0.558,
+      focusY: 0.51,
       transitionDuration: 0.6,
       easing: 'expo',
       followCursor: false,
+      threeDPreset: 'cinematic-sweep',
+      rotateX: 10,
+      rotateY: -20,
+      rotateZ: -2.5,
+      perspective: 0.88,
+      cardScale: 1.8,
     },
     {
       id: 'zoom-sample-3',
-      startTime: 7.4,
-      endTime: 9.3,
-      scale: 1.65,
+      startTime: 7.3,
+      endTime: 9.4,
+      scale: 1.75,
       focusX: 0.54,
-      focusY: 0.52,
+      focusY: 0.82,
       transitionDuration: 0.5,
       easing: 'spring',
       followCursor: false,
+      threeDPreset: 'tilt-left',
+      rotateX: -10,
+      rotateY: -18,
+      rotateZ: -2.5,
+      perspective: 0.84,
+      cardScale: 1.65,
+    },
+  ];
+}
+
+export function createSampleOverlaySegments(): OverlayEffectSegment[] {
+  return [
+    {
+      id: 'spot-sample-mid',
+      kind: 'spotlight',
+      startTime: 4.0,
+      endTime: 6.7,
+      shape: 'circle',
+      x: 0.558,
+      y: 0.51,
+      width: 0.24,
+      height: 0.24,
+      intensity: 0.72,
+      feather: 14,
+      borderRadius: 24,
+      transitionDuration: 0.35,
     },
   ];
 }
@@ -90,7 +130,7 @@ export function renderSampleFrameToCanvas(
   ctx.save();
   ctx.clearRect(0, 0, w, h);
 
-  // Clean dark dashboard UI simulation
+  // Clean dark widescreen 16:9 dashboard UI simulation (1280x720)
   ctx.fillStyle = '#0F1219';
   ctx.fillRect(0, 0, w, h);
 
@@ -110,7 +150,7 @@ export function renderSampleFrameToCanvas(
   ctx.fillText('MetricFlow', 62, 44);
 
   const navItems = ['Overview', 'Revenue', 'Funnels', 'Retention', 'Exports'];
-  const activeNav = time >= 1.5 ? 1 : 0;
+  const activeNav = time >= 1.4 ? 1 : 0;
   navItems.forEach((label, i) => {
     const iy = 92 + i * 44;
     if (i === activeNav) {
@@ -132,10 +172,10 @@ export function renderSampleFrameToCanvas(
   ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(activeNav === 1 ? 'Quarterly Revenue & Growth' : 'Workspace Overview', mainX, 46);
 
-  // Action button top right (clicked around 5.7s)
+  // Action button top right (clicked around 5.75s)
   const btnX = w - 196;
   const btnY = 22;
-  const btnPressed = time >= 5.65 && time <= 5.95;
+  const btnPressed = time >= 5.7 && time <= 6.0;
   ctx.fillStyle = btnPressed ? '#3B5BDB' : '#4F6EF7';
   roundRect(ctx, btnX, btnY, 164, 38, 8);
   ctx.fill();
@@ -147,9 +187,9 @@ export function renderSampleFrameToCanvas(
   const cardGap = 18;
   const kpiW = (mainW - cardGap * 2) / 3;
   const kpis = [
-    { label: 'Net Revenue', val: time >= 5.7 ? '$148,920' : '$124,400', delta: '+18.4%' },
-    { label: 'Active Workspaces', val: time >= 5.7 ? '3,412' : '2,980', delta: '+11.2%' },
-    { label: 'Conversion Rate', val: time >= 5.7 ? '4.82%' : '4.25%', delta: '+0.57%' },
+    { label: 'Net Revenue', val: time >= 5.75 ? '$148,920' : '$124,400', delta: '+18.4%' },
+    { label: 'Active Workspaces', val: time >= 5.75 ? '3,412' : '2,980', delta: '+11.2%' },
+    { label: 'Conversion Rate', val: time >= 5.75 ? '4.82%' : '4.25%', delta: '+0.57%' },
   ];
 
   kpis.forEach((item, idx) => {
@@ -192,7 +232,7 @@ export function renderSampleFrameToCanvas(
 
   // Animated bars
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct'];
-  const baseVals = [0.42, 0.51, 0.48, 0.63, 0.59, 0.72, 0.68, 0.81, 0.77, 0.92];
+  const baseVals = [0.42, 0.51, 0.48, 0.63, 0.72, 0.68, 0.64, 0.81, 0.77, 0.92];
   const barAreaX = chartX + 36;
   const barAreaW = chartW - 72;
   const slotW = barAreaW / months.length;
@@ -201,7 +241,7 @@ export function renderSampleFrameToCanvas(
   const maxBarH = chartH - 104;
 
   const growProgress = applyEasing(Math.min(1, time / 1.4), 'cubic');
-  const highlightBar = time >= 3.5 && time <= 4.7 ? 7 : time >= 7.5 ? 9 : -1;
+  const highlightBar = time >= 3.8 && time <= 6.9 ? 4 : time >= 7.5 ? 9 : -1;
 
   months.forEach((m, idx) => {
     const bx = barAreaX + idx * slotW + (slotW - barW) / 2;
@@ -209,11 +249,32 @@ export function renderSampleFrameToCanvas(
     const bh = Math.min(1, baseVals[idx] * boost) * maxBarH * growProgress;
     const by = chartBottom - bh;
 
-    ctx.fillStyle = idx === highlightBar ? '#60A5FA' : '#314585';
+    const isHighlighted = idx === highlightBar;
+    ctx.fillStyle = isHighlighted ? '#60A5FA' : '#314585';
     roundRect(ctx, bx, by, barW, bh, 6);
     ctx.fill();
 
-    ctx.fillStyle = '#7A859E';
+    if (isHighlighted && idx === 4) {
+      ctx.strokeStyle = '#BAE6FD';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const pillW = 68;
+      const pillH = 26;
+      const pillX = bx + barW / 2 - pillW / 2;
+      const pillY = Math.max(chartY + 46, by - 34);
+      ctx.fillStyle = '#1E3A8A';
+      roundRect(ctx, pillX, pillY, pillW, pillH, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#60A5FA';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = '700 11px "IBM Plex Mono", monospace';
+      ctx.fillText('$48.6k', pillX + 11, pillY + 17);
+    }
+
+    ctx.fillStyle = isHighlighted ? '#E2E8F0' : '#7A859E';
     ctx.font = '500 11px "IBM Plex Mono", monospace';
     ctx.fillText(m, bx + 4, chartBottom + 20);
   });
@@ -249,9 +310,9 @@ export function renderSampleFrameToCanvas(
     ctx.fillText(r.amount, mainX + mainW - 110, ry);
   });
 
-  // Modal toast when Generate Report clicked (5.8s - 8.2s)
-  if (time >= 5.75 && time <= 8.4) {
-    const alpha = time < 6.0 ? (time - 5.75) / 0.25 : time > 8.0 ? (8.4 - time) / 0.4 : 1;
+  // Modal toast when Generate Report clicked (5.8s - 8.4s)
+  if (time >= 5.8 && time <= 8.4) {
+    const alpha = time < 6.05 ? (time - 5.8) / 0.25 : time > 8.0 ? (8.4 - time) / 0.4 : 1;
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
     ctx.fillStyle = '#1E293B';
@@ -266,55 +327,5 @@ export function renderSampleFrameToCanvas(
     ctx.restore();
   }
 
-  // Simulated crisp OS mouse arrow following SAMPLE_CURSOR_TRACK
-  const cursor = interpolateCursor(time);
-  const cx = cursor.x * w;
-  const cy = cursor.y * h;
-  drawArrowCursor(ctx, cx, cy);
-
-  ctx.restore();
-}
-
-function interpolateCursor(time: number): { x: number; y: number } {
-  const track = SAMPLE_CURSOR_TRACK;
-  if (time <= track[0].time) return { x: track[0].x, y: track[0].y };
-  if (time >= track[track.length - 1].time) {
-    return { x: track[track.length - 1].x, y: track[track.length - 1].y };
-  }
-  for (let i = 0; i < track.length - 1; i++) {
-    if (time >= track[i].time && time <= track[i + 1].time) {
-      const span = Math.max(0.001, track[i + 1].time - track[i].time);
-      const a = applyEasing((time - track[i].time) / span, 'cubic');
-      return {
-        x: track[i].x + (track[i + 1].x - track[i].x) * a,
-        y: track[i].y + (track[i + 1].y - track[i].y) * a,
-      };
-    }
-  }
-  return { x: 0.5, y: 0.5 };
-}
-
-function drawArrowCursor(ctx: CanvasRenderingContext2D, x: number, y: number) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = 6;
-  ctx.shadowOffsetY = 2;
-
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(0, 22);
-  ctx.lineTo(6, 17);
-  ctx.lineTo(11, 26);
-  ctx.lineTo(14.5, 24.5);
-  ctx.lineTo(9.5, 15.5);
-  ctx.lineTo(17, 15);
-  ctx.closePath();
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-  ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
   ctx.restore();
 }

@@ -521,8 +521,8 @@ function drawStudioBackgroundLayer(
   // Cache full-canvas gradient and blurred image backgrounds so export/playback avoid per-frame GPU blur passes
   if (!bounds && typeof document !== 'undefined') {
     const cacheKey = `${canvasWidth}x${canvasHeight}|${background.type}|${background.gradientId}|${
-      background.imageUrl || ''
-    }|${background.imageBlur}|${background.imageDim}|${
+      background.gradientAngle ?? 'default'
+    }|${background.imageUrl || ''}|${background.imageBlur}|${background.imageDim}|${
       hasValidImg && bgImageElement ? `${bgImageElement.naturalWidth}x${bgImageElement.naturalHeight}` : 'none'
     }`;
 
@@ -602,7 +602,8 @@ function drawStudioBackgroundUncached(
   } else {
     const preset =
       GRADIENT_PRESETS.find((g) => g.id === background.gradientId) || GRADIENT_PRESETS[0];
-    const rad = (preset.angle * Math.PI) / 180;
+    const angleDeg = background.gradientAngle ?? preset.angle;
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
     const halfW = bw / 2;
     const halfH = bh / 2;
     const cx = bx + halfW;

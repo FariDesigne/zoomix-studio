@@ -174,6 +174,7 @@ export interface GradientPreset {
 export interface BackgroundConfig {
   type: BackgroundType;
   gradientId: string;
+  gradientAngle?: number;
   solidColor: string;
   imageUrl: string | null;
   imageBlur: number; // 0..30 px

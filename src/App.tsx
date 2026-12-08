@@ -105,6 +105,7 @@ import {
   getAudioFadeMultiplier,
 } from './utils/presets';
 import {
+  createSampleOverlaySegments,
   createSampleZoomSegments,
   SAMPLE_CURSOR_TRACK,
   SAMPLE_DURATION,
@@ -184,6 +185,7 @@ export default function App() {
   const desktopCamPermResolverRef = useRef<((allowed: boolean) => void) | null>(null);
 
   const [frame, setFrame] = useState<FrameConfig>(DEFAULT_FRAME_CONFIG);
+  const sampleAutoFrameAppliedRef = useRef<boolean>(false);
   const [background, setBackground] = useState<BackgroundConfig>(DEFAULT_BACKGROUND_CONFIG);
   const [cursor, setCursor] = useState<CursorConfig>(DEFAULT_CURSOR_CONFIG);
   const [audioConfig, setAudioConfig] = useState<AudioConfig>(DEFAULT_AUDIO_CONFIG);
@@ -823,7 +825,11 @@ export default function App() {
     (
       nextSource: VideoSource,
       initialZooms: ZoomSegment[] = [],
-      nextMediaOverlays?: MediaOverlayLayer[]
+      nextMediaOverlays?: MediaOverlayLayer[],
+      options?: {
+        initialOverlays?: OverlayEffectSegment[];
+        initialFrame?: FrameConfig;
+      }
     ) => {
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current);
@@ -860,13 +866,20 @@ export default function App() {
         }
         return nextSource;
       });
+      if (options?.initialFrame) {
+        setFrame(options.initialFrame);
+        sampleAutoFrameAppliedRef.current = nextSource.origin === 'sample';
+      } else if (nextSource.origin !== 'sample' && sampleAutoFrameAppliedRef.current) {
+        setFrame(DEFAULT_FRAME_CONFIG);
+        sampleAutoFrameAppliedRef.current = false;
+      }
       const initialClips = createInitialClipSegments(nextSource.duration);
       setClipSegments(initialClips);
       setSelectedClipId(initialClips[0]?.id || null);
       setSelectedTransition(null);
       setZoomSegments(initialZooms);
       setSelectedSegmentId(initialZooms[0]?.id || null);
-      setOverlaySegments([]);
+      setOverlaySegments(options?.initialOverlays ?? []);
       setSelectedOverlayId(null);
       setCalloutLayers([]);
       setSelectedCalloutId(null);
@@ -1161,9 +1174,10 @@ export default function App() {
     ]
   );
 
-  // Instant Interactive Sample Walkthrough
+  // Instant Interactive Sample Walkthrough (Vertical 9:16 with 3D Zooms & Spotlight)
   const handleLoadSample = useCallback(() => {
     const sampleZooms = createSampleZoomSegments();
+    const sampleOverlays = createSampleOverlaySegments();
     handleLoadNewSource(
       {
         url: 'sample://zoomix-demo',
@@ -1175,7 +1189,15 @@ export default function App() {
         origin: 'sample',
         cursorTrack: SAMPLE_CURSOR_TRACK,
       },
-      sampleZooms
+      sampleZooms,
+      undefined,
+      {
+        initialOverlays: sampleOverlays,
+        initialFrame: {
+          ...DEFAULT_FRAME_CONFIG,
+          aspectRatio: '9:16',
+        },
+      }
     );
   }, [handleLoadNewSource]);
 
