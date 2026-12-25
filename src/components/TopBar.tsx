@@ -1,5 +1,5 @@
 import React from 'react';
-import { Crown, Download, KeyRound, Moon, Sun } from 'lucide-react';
+import { ArrowDownToLine, Crown, Download, KeyRound, Moon, Sun } from 'lucide-react';
 import { Translations } from '../i18n/translations';
 import { Language, ThemeMode } from '../types/studio';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -10,6 +10,7 @@ interface TopBarProps {
   theme: ThemeMode;
   hasSource: boolean;
   isPro: boolean;
+  availableUpdateVersion?: string | null;
   onToggleTheme: () => void;
   onToggleLang: () => void;
   onOpenSource: () => void;
@@ -17,6 +18,7 @@ interface TopBarProps {
   onResetStyle: () => void;
   onOpenExport: () => void;
   onOpenLicense: () => void;
+  onOpenUpdate?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -25,6 +27,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   theme,
   hasSource,
   isPro,
+  availableUpdateVersion,
   onToggleTheme,
   onToggleLang,
   onOpenSource,
@@ -32,6 +35,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onResetStyle,
   onOpenExport,
   onOpenLicense,
+  onOpenUpdate,
 }) => {
   const isDark = theme === 'dark';
 
@@ -97,6 +101,21 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Right actions */}
       <div className="flex items-center gap-2 shrink-0">
+        {availableUpdateVersion && onOpenUpdate && (
+          <button
+            type="button"
+            onClick={onOpenUpdate}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#065F46] bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 dark:text-[#6EE7B7] dark:bg-[#10B981]/15 dark:hover:bg-[#10B981]/25 dark:border-[#10B981]/45 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5 text-[#059669] dark:text-[#34D399] shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? `تحديث v${availableUpdateVersion}`
+                : `Update v${availableUpdateVersion}`}
+            </span>
+          </button>
+        )}
+
         <PWAInstallButton lang={lang} variant="compact" />
 
         {/* Sleek Theme Switcher (Soft Daylight <-> Dark) */}

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { CursorConfig, DesktopCaptureSource } from '../types/studio';
+import { CursorConfig, CursorShape, DesktopCaptureSource } from '../types/studio';
 
 export interface StartNativeCaptureOptions {
   sourceId: string;
@@ -42,11 +42,14 @@ export interface DesktopBridgeApi {
   isTauri?: boolean;
   isDesktop?: boolean;
   getDesktopPlatform?: () => Promise<'windows' | 'macos' | 'linux' | string>;
+  getAppVersion?: () => Promise<string>;
+  openExternalUrl?: (url: string) => Promise<boolean>;
   getCursorNormalized?: () => Promise<{
     x: number;
     y: number;
     leftDown?: boolean;
     timeUs?: number | null;
+    shape?: CursorShape | string;
   }>;
   startCursorTracker?: (cfg?: CursorConfig) => Promise<boolean>;
   setCursorTrackerPaused?: (paused: boolean) => Promise<boolean>;
@@ -93,6 +96,8 @@ export function initTauriDesktopBridge(): void {
     isDesktop: true,
     isElectron: false,
     getDesktopPlatform: () => invoke<string>('get_desktop_platform'),
+    getAppVersion: () => invoke<string>('get_app_version'),
+    openExternalUrl: (url: string) => invoke<boolean>('open_external_url', { url }),
     startCursorTracker: (cursorConfig?: CursorConfig) =>
       invoke<boolean>('start_cursor_tracker', { cursorConfig: cursorConfig ?? null }),
     setCursorTrackerPaused: (paused: boolean) =>
@@ -101,9 +106,13 @@ export function initTauriDesktopBridge(): void {
     updateOverlayConfig: (cursorConfig: CursorConfig) =>
       invoke<boolean>('update_overlay_config', { cursorConfig }),
     getCursorNormalized: () =>
-      invoke<{ x: number; y: number; leftDown?: boolean; timeUs?: number | null }>(
-        'get_cursor_normalized'
-      ),
+      invoke<{
+        x: number;
+        y: number;
+        leftDown?: boolean;
+        timeUs?: number | null;
+        shape?: CursorShape | string;
+      }>('get_cursor_normalized'),
     listCaptureSources: () => invoke<DesktopCaptureSource[]>('list_capture_sources'),
     startNativeCapture: (options: StartNativeCaptureOptions) =>
       invoke<NativeCaptureInfo>('start_native_capture', { options }),

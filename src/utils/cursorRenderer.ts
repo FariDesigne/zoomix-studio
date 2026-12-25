@@ -3,6 +3,7 @@ import {
   ClickEffectVariant,
   CursorCategory,
   CursorConfig,
+  CursorShape,
   CursorStyleId,
 } from '../types/studio';
 
@@ -60,6 +61,37 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
 }
 
+function drawDoubleArrowShape(
+  ctx: CanvasRenderingContext2D,
+  unit: number,
+  angleRad: number,
+  fill: string,
+  stroke: string
+): void {
+  const s = 0.92 * unit;
+  ctx.save();
+  ctx.rotate(angleRad);
+  ctx.beginPath();
+  ctx.moveTo(-10.5 * s, 0);
+  ctx.lineTo(-5.8 * s, -4.4 * s);
+  ctx.lineTo(-5.8 * s, -1.6 * s);
+  ctx.lineTo(5.8 * s, -1.6 * s);
+  ctx.lineTo(5.8 * s, -4.4 * s);
+  ctx.lineTo(10.5 * s, 0);
+  ctx.lineTo(5.8 * s, 4.4 * s);
+  ctx.lineTo(5.8 * s, 1.6 * s);
+  ctx.lineTo(-5.8 * s, 1.6 * s);
+  ctx.lineTo(-5.8 * s, 4.4 * s);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.1, 1.3 * s);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawCustomCursorOnCanvas(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -67,7 +99,8 @@ export function drawCustomCursorOnCanvas(
   styleId: CursorStyleId,
   sizeMultiplier: number,
   scaleToRef: number,
-  alpha = 1
+  alpha = 1,
+  shapeOverride?: CursorShape
 ): void {
   if (styleId === 'system' || alpha <= 0.01) return;
 
@@ -75,6 +108,9 @@ export function drawCustomCursorOnCanvas(
     CURSOR_STYLE_PRESETS.find((p) => p.id === styleId) || CURSOR_STYLE_PRESETS[1];
 
   const unit = Math.max(0.5, sizeMultiplier * scaleToRef);
+  const solidFill = meta.hollow ? '#0F172A' : meta.fill;
+  const effectiveKind =
+    shapeOverride && shapeOverride !== 'arrow' ? shapeOverride : meta.kind;
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -84,7 +120,7 @@ export function drawCustomCursorOnCanvas(
   ctx.shadowOffsetX = 1 * scaleToRef;
   ctx.shadowOffsetY = 2 * scaleToRef;
 
-  if (meta.kind === 'arrow') {
+  if (effectiveKind === 'arrow') {
     const s = 1.05 * unit;
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -118,7 +154,7 @@ export function drawCustomCursorOnCanvas(
     ctx.lineJoin = 'round';
     ctx.strokeStyle = meta.stroke;
     ctx.stroke();
-  } else if (meta.kind === 'modern') {
+  } else if (effectiveKind === 'modern') {
     const s = 1.05 * unit;
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -133,7 +169,7 @@ export function drawCustomCursorOnCanvas(
     ctx.lineJoin = 'round';
     ctx.strokeStyle = meta.stroke;
     ctx.stroke();
-  } else if (meta.kind === 'hand') {
+  } else if (effectiveKind === 'hand') {
     const s = 0.92 * unit;
     // Windows-style smooth pointing hand anchored at index fingertip (0, 0)
     ctx.beginPath();
@@ -162,7 +198,7 @@ export function drawCustomCursorOnCanvas(
     ctx.lineTo(-1.35 * s, 10.65 * s);
     ctx.closePath();
 
-    ctx.fillStyle = meta.fill;
+    ctx.fillStyle = solidFill;
     ctx.fill();
     ctx.lineWidth = Math.max(1.15, 1.35 * s);
     ctx.lineJoin = 'round';
@@ -185,7 +221,133 @@ export function drawCustomCursorOnCanvas(
     ctx.strokeStyle = meta.stroke;
     ctx.stroke();
     ctx.restore();
-  } else if (meta.kind === 'dot') {
+  } else if (effectiveKind === 'ibeam') {
+    const halfH = 9.5 * unit;
+    const stemHalfW = Math.max(1.0, 1.15 * unit);
+    const serifHalfW = 4.6 * unit;
+    const serifH = 2.0 * unit;
+    ctx.beginPath();
+    ctx.moveTo(-serifHalfW, -halfH);
+    ctx.lineTo(serifHalfW, -halfH);
+    ctx.lineTo(serifHalfW, -halfH + serifH);
+    ctx.lineTo(stemHalfW, -halfH + serifH);
+    ctx.lineTo(stemHalfW, halfH - serifH);
+    ctx.lineTo(serifHalfW, halfH - serifH);
+    ctx.lineTo(serifHalfW, halfH);
+    ctx.lineTo(-serifHalfW, halfH);
+    ctx.lineTo(-serifHalfW, halfH - serifH);
+    ctx.lineTo(-stemHalfW, halfH - serifH);
+    ctx.lineTo(-stemHalfW, -halfH + serifH);
+    ctx.lineTo(-serifHalfW, -halfH + serifH);
+    ctx.closePath();
+
+    ctx.fillStyle = solidFill;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.05, 1.25 * unit);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = meta.stroke;
+    ctx.stroke();
+  } else if (effectiveKind === 'crosshair') {
+    const arm = 9.5 * unit;
+    const gap = 2.2 * unit;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-arm, 0);
+    ctx.lineTo(-gap, 0);
+    ctx.moveTo(gap, 0);
+    ctx.lineTo(arm, 0);
+    ctx.moveTo(0, -arm);
+    ctx.lineTo(0, -gap);
+    ctx.moveTo(0, gap);
+    ctx.lineTo(0, arm);
+    ctx.lineWidth = Math.max(2.6, 3.2 * unit);
+    ctx.strokeStyle = meta.stroke;
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.2, 1.5 * unit);
+    ctx.strokeStyle = solidFill;
+    ctx.stroke();
+  } else if (effectiveKind === 'ew-resize') {
+    drawDoubleArrowShape(ctx, unit, 0, solidFill, meta.stroke);
+  } else if (effectiveKind === 'ns-resize') {
+    drawDoubleArrowShape(ctx, unit, Math.PI / 2, solidFill, meta.stroke);
+  } else if (effectiveKind === 'nwse-resize') {
+    drawDoubleArrowShape(ctx, unit, Math.PI / 4, solidFill, meta.stroke);
+  } else if (effectiveKind === 'nesw-resize') {
+    drawDoubleArrowShape(ctx, unit, -Math.PI / 4, solidFill, meta.stroke);
+  } else if (effectiveKind === 'move') {
+    const s = 0.88 * unit;
+    const tip = 10.2 * s;
+    const headBase = 6.0 * s;
+    const headHalf = 4.1 * s;
+    const shaft = 1.6 * s;
+    ctx.beginPath();
+    ctx.moveTo(0, -tip);
+    ctx.lineTo(headHalf, -headBase);
+    ctx.lineTo(shaft, -headBase);
+    ctx.lineTo(shaft, -shaft);
+    ctx.lineTo(headBase, -shaft);
+    ctx.lineTo(headBase, -headHalf);
+    ctx.lineTo(tip, 0);
+    ctx.lineTo(headBase, headHalf);
+    ctx.lineTo(headBase, shaft);
+    ctx.lineTo(shaft, shaft);
+    ctx.lineTo(shaft, headBase);
+    ctx.lineTo(headHalf, headBase);
+    ctx.lineTo(0, tip);
+    ctx.lineTo(-headHalf, headBase);
+    ctx.lineTo(-shaft, headBase);
+    ctx.lineTo(-shaft, shaft);
+    ctx.lineTo(-headBase, shaft);
+    ctx.lineTo(-headBase, headHalf);
+    ctx.lineTo(-tip, 0);
+    ctx.lineTo(-headBase, -headHalf);
+    ctx.lineTo(-headBase, -shaft);
+    ctx.lineTo(-shaft, -shaft);
+    ctx.lineTo(-shaft, -headBase);
+    ctx.lineTo(-headHalf, -headBase);
+    ctx.closePath();
+    ctx.fillStyle = solidFill;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.1, 1.3 * s);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = meta.stroke;
+    ctx.stroke();
+  } else if (effectiveKind === 'wait') {
+    const w = 5.6 * unit;
+    const h = 8.4 * unit;
+    const neck = 1.1 * unit;
+    ctx.beginPath();
+    ctx.moveTo(-w, -h);
+    ctx.lineTo(w, -h);
+    ctx.lineTo(w, -h + 2.0 * unit);
+    ctx.lineTo(neck, 0);
+    ctx.lineTo(w, h - 2.0 * unit);
+    ctx.lineTo(w, h);
+    ctx.lineTo(-w, h);
+    ctx.lineTo(-w, h - 2.0 * unit);
+    ctx.lineTo(-neck, 0);
+    ctx.lineTo(-w, -h + 2.0 * unit);
+    ctx.closePath();
+    ctx.fillStyle = solidFill;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.1, 1.3 * unit);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = meta.stroke;
+    ctx.stroke();
+  } else if (effectiveKind === 'not-allowed') {
+    const r = 7.4 * unit;
+    const d = r * 0.68;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.moveTo(-d, -d);
+    ctx.lineTo(d, d);
+    ctx.lineWidth = Math.max(2.6, 3.2 * unit);
+    ctx.strokeStyle = meta.stroke;
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.4, 1.8 * unit);
+    ctx.strokeStyle = '#EF4444';
+    ctx.stroke();
+  } else if (effectiveKind === 'dot') {
     const r = 6.5 * unit;
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);

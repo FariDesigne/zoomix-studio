@@ -34,6 +34,7 @@ import {
   computeMediaOverlayRect,
   computeOverlayRectInCard,
   computeTimedFade,
+  followOptionsFromCamera,
   renderStudioFrame,
 } from '../utils/canvasRenderer';
 import { computeCameraStateAtTime } from '../utils/easing';
@@ -467,7 +468,8 @@ export const PreviewStage: React.FC<PreviewStageProps> = ({
       camera.focusY,
       camera.cardScale,
       camera.cardOffsetX,
-      camera.cardOffsetY
+      camera.cardOffsetY,
+      followOptionsFromCamera(camera)
     );
     return { camera, layout };
   };

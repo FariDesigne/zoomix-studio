@@ -11,6 +11,8 @@ import { SourceHub } from './components/SourceHub';
 import { TimelineEditor, TransitionSlotSelection } from './components/TimelineEditor';
 import { ToastContainer } from './components/ToastContainer';
 import { TopBar } from './components/TopBar';
+import { UpdateModal } from './components/UpdateModal';
+import { useAppUpdater } from './hooks/useAppUpdater';
 import { probeVideoMetadata, RecorderOptions, useScreenRecorder } from './hooks/useScreenRecorder';
 import { useMediaOverlays } from './hooks/useMediaOverlays';
 import { useVideoExporter } from './hooks/useVideoExporter';
@@ -218,6 +220,7 @@ export default function App() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const updater = useAppUpdater();
   const [license, setLicense] = useState<StoredLicenseRecord | null>(() => readLicenseSync());
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showAdminLicensesModal, setShowAdminLicensesModal] = useState(() => {
@@ -2731,6 +2734,7 @@ export default function App() {
         theme={theme}
         hasSource={Boolean(source)}
         isPro={isPro}
+        availableUpdateVersion={updater.updateInfo?.latestVersion ?? null}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
         onOpenSource={() => setShowSourceModal(true)}
@@ -2742,6 +2746,7 @@ export default function App() {
           setShowExportModal(true);
         }}
         onOpenLicense={() => openLicenseModal()}
+        onOpenUpdate={() => updater.setShowModal(true)}
       />
 
       {/* Floating Compact Toast Notifications (anchored below the header logo) */}
@@ -3301,6 +3306,16 @@ export default function App() {
       {/* Hidden Admin Batch Seeder Modal (?admin=licenses) */}
       {showAdminLicensesModal && (
         <AdminLicensesModal onClose={() => setShowAdminLicensesModal(false)} />
+      )}
+
+      {/* In-app GitHub Releases Update Modal */}
+      {updater.showModal && updater.updateInfo && (
+        <UpdateModal
+          lang={lang}
+          updateInfo={updater.updateInfo}
+          onDownload={(url) => void updater.openUpdateUrl(url)}
+          onDismiss={updater.dismissUpdate}
+        />
       )}
 
       <OfflineIndicator lang={lang} />

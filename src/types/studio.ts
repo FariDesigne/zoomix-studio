@@ -230,11 +230,25 @@ export type ClickEffectVariant =
   | 'firework'
   | 'target';
 
+export type CursorShape =
+  | 'arrow'
+  | 'hand'
+  | 'ibeam'
+  | 'crosshair'
+  | 'ew-resize'
+  | 'ns-resize'
+  | 'nwse-resize'
+  | 'nesw-resize'
+  | 'move'
+  | 'wait'
+  | 'not-allowed';
+
 export interface CursorPoint {
   time: number;
   x: number; // 0..1
   y: number; // 0..1
   isClick?: boolean;
+  shape?: CursorShape;
 }
 
 export interface CursorConfig {

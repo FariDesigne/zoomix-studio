@@ -23,6 +23,7 @@ import {
   drawProjected3DShadow,
   getMax3DTextureEdge,
   Perspective3DParams,
+  projectCardCornerToCanvas,
   unprojectCanvasPointToCardLocal,
 } from './perspective3d';
 import { GRADIENT_PRESETS } from './presets';
@@ -274,6 +275,28 @@ function buildBlurredVideoBuffer(
   return sharedBlurOutCanvas;
 }
 
+export interface FollowCardOptions {
+  followCursorX: number;
+  followCursorY: number;
+  followCardBlend: number;
+  rotateX?: number;
+  rotateY?: number;
+  rotateZ?: number;
+  perspective?: number;
+}
+
+export function followOptionsFromCamera(camera: CameraState): FollowCardOptions {
+  return {
+    followCursorX: camera.followCursorX,
+    followCursorY: camera.followCursorY,
+    followCardBlend: camera.followCardBlend,
+    rotateX: camera.rotateX,
+    rotateY: camera.rotateY,
+    rotateZ: camera.rotateZ,
+    perspective: camera.perspective,
+  };
+}
+
 export function computeCardLayout(
   canvasWidth: number,
   canvasHeight: number,
@@ -285,7 +308,8 @@ export function computeCardLayout(
   focusY: number,
   cardScale = 1,
   cardOffsetX = 0,
-  cardOffsetY = 0
+  cardOffsetY = 0,
+  followOptions?: FollowCardOptions
 ): CardLayout {
   const safeSrcW = Math.max(1, videoWidth || 1920);
   const safeSrcH = Math.max(1, videoHeight || 1080);
@@ -369,8 +393,80 @@ export function computeCardLayout(
   const panSpanY = canvasHeight * 0.75;
   const panOffsetX = cardOffsetX * panSpanX;
   const panOffsetY = cardOffsetY * panSpanY;
-  const cardX = baseCardX + panOffsetX;
-  const cardY = baseCardY + panOffsetY;
+  let cardX = baseCardX + panOffsetX;
+  let cardY = baseCardY + panOffsetY;
+
+  // When Follow Cursor is enabled and the zoomed card (2D or tilted 3D) overflows a narrow
+  // canvas (e.g., 16:9 video scaled up inside a 9:16 vertical frame), smoothly slide the card
+  // within its exact projected bounds so hidden edges become visible as the cursor travels.
+  const followBlend = followOptions
+    ? Math.max(0, Math.min(1, followOptions.followCardBlend))
+    : 0;
+  if (followOptions && followBlend > 0.001) {
+    const rxDeg = followOptions.rotateX ?? 0;
+    const ryDeg = followOptions.rotateY ?? 0;
+    const rzDeg = followOptions.rotateZ ?? 0;
+    const persp = followOptions.perspective ?? 0.65;
+    const use3D =
+      Math.abs(rxDeg) > 0.05 || Math.abs(ryDeg) > 0.05 || Math.abs(rzDeg) > 0.05;
+
+    const hw = cardW * 0.5;
+    const hh = cardH * 0.5;
+    const cursorLocalX = relWinX + relDrawX + followOptions.followCursorX * drawW - hw;
+    const cursorLocalY = relWinY + barHeight + relDrawY + followOptions.followCursorY * drawH - hh;
+
+    let offMinX = -hw;
+    let offMaxX = hw;
+    let offMinY = -hh;
+    let offMaxY = hh;
+    let curRelX = cursorLocalX;
+    let curRelY = cursorLocalY;
+
+    if (use3D) {
+      const originParams: Perspective3DParams = {
+        cardCenterX: 0,
+        cardCenterY: 0,
+        cardWidth: cardW,
+        cardHeight: cardH,
+        rotateXDeg: rxDeg,
+        rotateYDeg: ryDeg,
+        rotateZDeg: rzDeg,
+        perspectiveIntensity: persp,
+      };
+      const c0 = projectCardCornerToCanvas(-hw, -hh, originParams);
+      const c1 = projectCardCornerToCanvas(hw, -hh, originParams);
+      const c2 = projectCardCornerToCanvas(hw, hh, originParams);
+      const c3 = projectCardCornerToCanvas(-hw, hh, originParams);
+      offMinX = Math.min(c0.x, c1.x, c2.x, c3.x);
+      offMaxX = Math.max(c0.x, c1.x, c2.x, c3.x);
+      offMinY = Math.min(c0.y, c1.y, c2.y, c3.y);
+      offMaxY = Math.max(c0.y, c1.y, c2.y, c3.y);
+
+      const cp = projectCardCornerToCanvas(cursorLocalX, cursorLocalY, originParams);
+      curRelX = cp.x;
+      curRelY = cp.y;
+    }
+
+    const baseCenterX = canvasWidth * 0.5 + panOffsetX;
+    const baseCenterY = canvasHeight * 0.5 + panOffsetY;
+
+    if (offMaxX - offMinX > canvasWidth + 1) {
+      const maxCenterX = -offMinX;
+      const minCenterX = canvasWidth - offMaxX;
+      const desiredCenterX = canvasWidth * 0.5 - curRelX + panOffsetX;
+      const targetCenterX = Math.max(minCenterX, Math.min(maxCenterX, desiredCenterX));
+      cardX += (targetCenterX - baseCenterX) * followBlend;
+    }
+
+    if (offMaxY - offMinY > canvasHeight + 1) {
+      const maxCenterY = -offMinY;
+      const minCenterY = canvasHeight - offMaxY;
+      const desiredCenterY = canvasHeight * 0.5 - curRelY + panOffsetY;
+      const targetCenterY = Math.max(minCenterY, Math.min(maxCenterY, desiredCenterY));
+      cardY += (targetCenterY - baseCenterY) * followBlend;
+    }
+  }
+
   const videoX = cardX + relWinX;
   const videoY = cardY + relWinY + barHeight;
   const drawX = videoX + relDrawX;
@@ -418,7 +514,8 @@ export function canvasPointToSourceNormalized(
     camera.focusY,
     camera.cardScale,
     camera.cardOffsetX,
-    camera.cardOffsetY
+    camera.cardOffsetY,
+    followOptionsFromCamera(camera)
   );
 
   let px = normCanvasX * canvasWidth;
@@ -1578,7 +1675,8 @@ function renderCardContents(opts: {
           cursor.cursorStyle,
           cursor.cursorSize || 2.0,
           scaleToRef,
-          cursorAlpha
+          cursorAlpha,
+          cursorPos.shape
         );
       }
     }
@@ -1922,7 +2020,8 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     camera.focusY,
     camera.cardScale,
     camera.cardOffsetX,
-    camera.cardOffsetY
+    camera.cardOffsetY,
+    followOptionsFromCamera(camera)
   );
 
   const scaleToRef = Math.min(canvasWidth, canvasHeight) / 1080;

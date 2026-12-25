@@ -4,6 +4,7 @@ import * as WebmMuxer from 'webm-muxer';
 import {
   CursorConfig,
   CursorPoint,
+  CursorShape,
   DesktopCaptureSource,
   RecordingQuality,
   VideoSource,
@@ -23,6 +24,25 @@ import {
   NativeCaptureInfo,
   NativeRecordingResult,
 } from '../utils/tauriBridge';
+
+const VALID_CURSOR_SHAPES = new Set<CursorShape>([
+  'arrow',
+  'hand',
+  'ibeam',
+  'crosshair',
+  'ew-resize',
+  'ns-resize',
+  'nwse-resize',
+  'nesw-resize',
+  'move',
+  'wait',
+  'not-allowed',
+]);
+
+function normalizeCursorShape(raw?: string): CursorShape | undefined {
+  if (!raw || raw === 'arrow') return undefined;
+  return VALID_CURSOR_SHAPES.has(raw as CursorShape) ? (raw as CursorShape) : undefined;
+}
 
 export interface RecorderOptions {
   includeSystemAudio: boolean;
@@ -485,6 +505,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
           x: number;
           y: number;
           isClick?: boolean;
+          shape?: CursorShape;
         }> = [];
         let cursorPollId: number | null = null;
         let cursorPollInFlight = false;
@@ -514,6 +535,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
                 playClickSoundEffect();
                 liveClickSoundPlayed = true;
               }
+              const shape = normalizeCursorShape(pt.shape);
               rawCursorSamples.push({
                 timeUs:
                   typeof pt.timeUs === 'number' && Number.isFinite(pt.timeUs) ? pt.timeUs : null,
@@ -524,6 +546,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
                 x: Number(pt.x.toFixed(4)),
                 y: Number(pt.y.toFixed(4)),
                 ...(justClicked ? { isClick: true } : {}),
+                ...(shape ? { shape } : {}),
               });
             } catch {
               // Ignore transient cursor read error
@@ -658,6 +681,11 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               if (sample.isClick) {
                 last.isClick = true;
               }
+              if (sample.shape) {
+                last.shape = sample.shape;
+              } else {
+                delete last.shape;
+              }
               continue;
             }
             recordedCursorTrack.push({
@@ -665,6 +693,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               x: sample.x,
               y: sample.y,
               ...(sample.isClick ? { isClick: true } : {}),
+              ...(sample.shape ? { shape: sample.shape } : {}),
             });
           }
 
@@ -834,6 +863,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
         x: number;
         y: number;
         isClick?: boolean;
+        shape?: CursorShape;
       }> = [];
       let cursorPollId: number | null = null;
       let cursorPollInFlight = false;
@@ -863,6 +893,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               playClickSoundEffect();
               liveClickSoundPlayed = true;
             }
+            const shape = normalizeCursorShape(pt.shape);
             rawCursorSamples.push({
               timeUs:
                 typeof pt.timeUs === 'number' && Number.isFinite(pt.timeUs) ? pt.timeUs : null,
@@ -873,6 +904,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               x: Number(pt.x.toFixed(4)),
               y: Number(pt.y.toFixed(4)),
               ...(justClicked ? { isClick: true } : {}),
+              ...(shape ? { shape } : {}),
             });
           } catch {
             // Ignore transient cursor read error
@@ -2104,6 +2136,11 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             if (sample.isClick) {
               last.isClick = true;
             }
+            if (sample.shape) {
+              last.shape = sample.shape;
+            } else {
+              delete last.shape;
+            }
             continue;
           }
           recordedCursorTrack.push({
@@ -2111,6 +2148,7 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
             x: sample.x,
             y: sample.y,
             ...(sample.isClick ? { isClick: true } : {}),
+            ...(sample.shape ? { shape: sample.shape } : {}),
           });
         }
 
@@ -2441,11 +2479,13 @@ export function useScreenRecorder({ onComplete, onNotice }: ScreenRecorderCallba
               0,
               (sampleTimeMs - startTimeRef.current - pausedAccumRef.current) / 1000
             );
+            const shape = normalizeCursorShape(pt.shape);
             recordedCursorTrack.push({
               time: Number(liveElapsedSec.toFixed(3)),
               x: Number(pt.x.toFixed(4)),
               y: Number(pt.y.toFixed(4)),
               ...(justClicked ? { isClick: true } : {}),
+              ...(shape ? { shape } : {}),
             });
           } catch {
             // Ignore transient cursor read error

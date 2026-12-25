@@ -45,6 +45,7 @@ pub struct CursorNormalizedPoint {
     pub y: f64,
     pub left_down: bool,
     pub time_us: Option<u64>,
+    pub shape: String,
 }
 
 #[cfg(not(windows))]
@@ -76,8 +77,8 @@ mod platform_cursor {
     use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateIconIndirect, SetSystemCursor, SystemParametersInfoW, HCURSOR, ICONINFO,
-        SPI_SETCURSORS,
+        CreateIconIndirect, GetCursorInfo, LoadCursorW, SetSystemCursor, SystemParametersInfoW,
+        CURSORINFO, HCURSOR, ICONINFO, SPI_SETCURSORS,
     };
 
     #[derive(Clone, Copy)]
@@ -729,6 +730,36 @@ mod platform_cursor {
     pub fn is_left_button_down() -> bool {
         unsafe { (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 }
     }
+
+    pub fn current_cursor_shape() -> &'static str {
+        unsafe {
+            let mut ci: CURSORINFO = std::mem::zeroed();
+            ci.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
+            if GetCursorInfo(&mut ci) == 0 || ci.hCursor.is_null() {
+                return "arrow";
+            }
+            let h = ci.hCursor;
+            const SHAPES: [(usize, &str); 10] = [
+                (32513, "ibeam"),       // IDC_IBEAM
+                (32649, "hand"),        // IDC_HAND
+                (32515, "crosshair"),   // IDC_CROSS
+                (32644, "ew-resize"),   // IDC_SIZEWE
+                (32645, "ns-resize"),   // IDC_SIZENS
+                (32642, "nwse-resize"), // IDC_SIZENWSE
+                (32643, "nesw-resize"), // IDC_SIZENESW
+                (32646, "move"),        // IDC_SIZEALL
+                (32514, "wait"),        // IDC_WAIT
+                (32648, "not-allowed"), // IDC_NO
+            ];
+            for (id, name) in SHAPES {
+                let sys_h = LoadCursorW(std::ptr::null_mut(), id as *const u16);
+                if !sys_h.is_null() && h == sys_h {
+                    return name;
+                }
+            }
+            "arrow"
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -773,6 +804,10 @@ mod platform_cursor {
     pub fn is_left_button_down() -> bool {
         unsafe { CGEventSourceButtonState(0, 0) }
     }
+
+    pub fn current_cursor_shape() -> &'static str {
+        "arrow"
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -790,6 +825,10 @@ mod platform_cursor {
 
     pub fn is_left_button_down() -> bool {
         false
+    }
+
+    pub fn current_cursor_shape() -> &'static str {
+        "arrow"
     }
 }
 
@@ -1914,6 +1953,7 @@ fn get_cursor_normalized(
         y: ny,
         left_down: platform_cursor::is_left_button_down(),
         time_us: capture_state.elapsed_active_us(),
+        shape: platform_cursor::current_cursor_shape().to_string(),
     }
 }
 
@@ -2853,6 +2893,55 @@ fn reveal_exported_file(path: String) -> Result<bool, String> {
     }
 }
 
+#[tauri::command]
+fn get_app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+fn is_allowed_update_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    trimmed.starts_with("https://github.com/FariDesigne/zoomix-studio/")
+        || trimmed.starts_with("https://objects.githubusercontent.com/")
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<bool, String> {
+    let trimmed = url.trim();
+    if !is_allowed_update_url(trimmed) {
+        return Err("URL is not allowed".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {}", e))?;
+        Ok(true)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {}", e))?;
+        Ok(true)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open URL: {}", e))?;
+        Ok(true)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(windows)]
@@ -2934,6 +3023,8 @@ pub fn run() {
             poll_native_capture_frame,
             poll_native_audio_chunk,
             get_desktop_platform,
+            get_app_version,
+            open_external_url,
             get_hardware_id,
             set_app_language,
             get_export_dir_state,

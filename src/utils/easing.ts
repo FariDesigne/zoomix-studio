@@ -1,4 +1,4 @@
-import { CursorPoint, EasingType, Zoom3DPreset, ZoomSegment } from '../types/studio';
+import { CursorPoint, CursorShape, EasingType, Zoom3DPreset, ZoomSegment } from '../types/studio';
 
 export const ZOOM_3D_PRESET_DEFAULTS: Record<
   Zoom3DPreset,
@@ -48,6 +48,9 @@ export interface CameraState {
   cardScale: number; // independent card pop scale (default 1)
   cardOffsetX: number; // -1..1 horizontal pan offset during zoom
   cardOffsetY: number; // -1..1 vertical pan offset during zoom
+  followCursorX: number; // smoothed 0..1 cursor X when followCursor is active
+  followCursorY: number; // smoothed 0..1 cursor Y when followCursor is active
+  followCardBlend: number; // 0..1 blend for revealing overflowing card edges while tracking cursor
 }
 
 function getSortedCursorTrack(cursorTrack?: CursorPoint[]): CursorPoint[] {
@@ -124,6 +127,28 @@ function sampleSmoothedFollowTarget(
   };
 }
 
+function sampleShapeAtSortedTrack(sorted: CursorPoint[], time: number): CursorShape {
+  const n = sorted.length;
+  if (n === 0) return 'arrow';
+  if (time <= sorted[0].time) return sorted[0].shape || 'arrow';
+  if (time >= sorted[n - 1].time) return sorted[n - 1].shape || 'arrow';
+
+  let lo = 0;
+  let hi = n - 2;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid].time <= time && time <= sorted[mid + 1].time) {
+      return sorted[mid].shape || 'arrow';
+    }
+    if (sorted[mid].time > time) {
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return sorted[n - 1].shape || 'arrow';
+}
+
 function sampleCursorTrack(
   time: number,
   cursorTrack?: CursorPoint[],
@@ -131,6 +156,7 @@ function sampleCursorTrack(
 ): {
   x: number;
   y: number;
+  shape: CursorShape;
   hasTrack: boolean;
   rippleProgress: number | null;
   idleSeconds: number;
@@ -138,10 +164,19 @@ function sampleCursorTrack(
 } {
   const sorted = getSortedCursorTrack(cursorTrack);
   if (sorted.length === 0) {
-    return { x: 0.5, y: 0.5, hasTrack: false, rippleProgress: null, idleSeconds: 0, sorted };
+    return {
+      x: 0.5,
+      y: 0.5,
+      shape: 'arrow',
+      hasTrack: false,
+      rippleProgress: null,
+      idleSeconds: 0,
+      sorted,
+    };
   }
 
   const pos = interpolateSortedTrackAt(sorted, time);
+  const shape = sampleShapeAtSortedTrack(sorted, time);
   let lastActiveTime = sorted[0].time;
 
   if (time > sorted[0].time) {
@@ -150,7 +185,7 @@ function sampleCursorTrack(
       if (pt.time > time) break;
       const prev = sorted[i - 1];
       const moved = Math.hypot(pt.x - prev.x, pt.y - prev.y);
-      if (moved > 0.004 || pt.isClick) {
+      if (moved > 0.004 || pt.isClick || pt.shape !== prev.shape) {
         lastActiveTime = pt.time;
       }
     }
@@ -170,6 +205,7 @@ function sampleCursorTrack(
   return {
     x: pos.x,
     y: pos.y,
+    shape,
     hasTrack: true,
     rippleProgress,
     idleSeconds: Math.max(0, time - lastActiveTime),
@@ -201,6 +237,9 @@ export function computeCameraStateAtTime(
   let cardScale = 1;
   let cardOffsetX = 0;
   let cardOffsetY = 0;
+  let followCursorX = 0.5;
+  let followCursorY = 0.5;
+  let followCardBlend = 0;
 
   const sorted = [...segments].sort((a, b) => a.startTime - b.startTime);
 
@@ -231,6 +270,11 @@ export function computeCameraStateAtTime(
         : null;
       const targetX = smoothedTarget ? smoothedTarget.x : seg.focusX;
       const targetY = smoothedTarget ? smoothedTarget.y : seg.focusY;
+      if (smoothedTarget) {
+        followCursorX = Math.max(0, Math.min(1, smoothedTarget.x));
+        followCursorY = Math.max(0, Math.min(1, smoothedTarget.y));
+        followCardBlend = zoomBlend;
+      }
 
       // Direct linear interpolation of the clamped final viewport offset keeps Zoom In/Out
       // moving in a strict straight line toward the target without edge-bounce or S-curves.
@@ -316,6 +360,9 @@ export function computeCameraStateAtTime(
     cardScale,
     cardOffsetX,
     cardOffsetY,
+    followCursorX,
+    followCursorY,
+    followCardBlend,
   };
 }
 
@@ -323,11 +370,17 @@ export function getCursorPositionAtTime(
   time: number,
   _camera: CameraState,
   cursorTrack?: CursorPoint[]
-): { x: number; y: number; visible: boolean; idleSeconds: number } {
+): { x: number; y: number; shape: CursorShape; visible: boolean; idleSeconds: number } {
   const tracked = sampleCursorTrack(time, cursorTrack);
   if (tracked.hasTrack) {
-    return { x: tracked.x, y: tracked.y, visible: true, idleSeconds: tracked.idleSeconds };
+    return {
+      x: tracked.x,
+      y: tracked.y,
+      shape: tracked.shape,
+      visible: true,
+      idleSeconds: tracked.idleSeconds,
+    };
   }
 
-  return { x: 0.5, y: 0.5, visible: false, idleSeconds: 0 };
+  return { x: 0.5, y: 0.5, shape: 'arrow', visible: false, idleSeconds: 0 };
 }
