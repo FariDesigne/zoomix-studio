@@ -44,6 +44,13 @@ export interface DesktopBridgeApi {
   getDesktopPlatform?: () => Promise<'windows' | 'macos' | 'linux' | string>;
   getAppVersion?: () => Promise<string>;
   openExternalUrl?: (url: string) => Promise<boolean>;
+  downloadAndInstallUpdate?: (opts: {
+    url: string;
+    filename: string;
+    expectedSize?: number | null;
+    expectedSha256?: string | null;
+  }) => Promise<string>;
+  cancelUpdateDownload?: () => Promise<boolean>;
   getCursorNormalized?: () => Promise<{
     x: number;
     y: number;
@@ -98,6 +105,14 @@ export function initTauriDesktopBridge(): void {
     getDesktopPlatform: () => invoke<string>('get_desktop_platform'),
     getAppVersion: () => invoke<string>('get_app_version'),
     openExternalUrl: (url: string) => invoke<boolean>('open_external_url', { url }),
+    downloadAndInstallUpdate: (opts) =>
+      invoke<string>('download_and_install_update', {
+        url: opts.url,
+        filename: opts.filename,
+        expectedSize: opts.expectedSize ?? null,
+        expectedSha256: opts.expectedSha256 ?? null,
+      }),
+    cancelUpdateDownload: () => invoke<boolean>('cancel_update_download'),
     startCursorTracker: (cursorConfig?: CursorConfig) =>
       invoke<boolean>('start_cursor_tracker', { cursorConfig: cursorConfig ?? null }),
     setCursorTrackerPaused: (paused: boolean) =>

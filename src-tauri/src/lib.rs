@@ -2905,6 +2905,450 @@ fn is_allowed_update_url(url: &str) -> bool {
     }
     trimmed.starts_with("https://github.com/FariDesigne/zoomix-studio/")
         || trimmed.starts_with("https://objects.githubusercontent.com/")
+        || trimmed.starts_with("https://release-assets.githubusercontent.com/")
+}
+
+#[derive(Default)]
+struct UpdaterState {
+    cancel: Arc<AtomicBool>,
+    downloading: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressPayload {
+    phase: String,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    percent: f64,
+    speed_bytes_per_sec: f64,
+}
+
+struct UpdateDownloadGuard(Arc<AtomicBool>);
+impl Drop for UpdateDownloadGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn sanitize_installer_filename(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed.contains("..") {
+        return Err("Invalid installer filename".to_string());
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+    {
+        return Err("Invalid characters in installer filename".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    #[cfg(windows)]
+    let valid_ext = lower.ends_with(".exe") || lower.ends_with(".msi");
+    #[cfg(target_os = "macos")]
+    let valid_ext = lower.ends_with(".dmg");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let valid_ext = lower.ends_with(".appimage")
+        || lower.ends_with(".deb")
+        || lower.ends_with(".rpm")
+        || lower.ends_with(".tar.gz");
+
+    if !valid_ext {
+        return Err("Unsupported installer file type".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn verify_file_sha256(path: &std::path::Path, expected_raw: &str) -> Result<(), String> {
+    let trimmed = expected_raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let expected_hex = if let Some(rest) = trimmed.strip_prefix("sha256:") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("SHA256:") {
+        rest.trim()
+    } else {
+        trimmed
+    };
+    if expected_hex.len() != 64 || !expected_hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    let output = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("certutil.exe")
+            .args(["-hashfile"])
+            .arg(path)
+            .arg("SHA256")
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| format!("Failed to verify checksum: {}", e))?
+    };
+
+    #[cfg(target_os = "macos")]
+    let output = std::process::Command::new("/usr/bin/shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        .map_err(|e| format!("Failed to verify checksum: {}", e))?;
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let output = std::process::Command::new("sha256sum")
+        .arg(path)
+        .output()
+        .map_err(|e| format!("Failed to verify checksum: {}", e))?;
+
+    if !output.status.success() {
+        return Err("Checksum tool failed".to_string());
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let actual_hex = {
+        #[cfg(windows)]
+        {
+            stdout.lines().find_map(|line| {
+                let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+                if compact.len() == 64 && compact.chars().all(|c| c.is_ascii_hexdigit()) {
+                    Some(compact)
+                } else {
+                    None
+                }
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            stdout
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().next())
+                .filter(|tok| tok.len() == 64 && tok.chars().all(|c| c.is_ascii_hexdigit()))
+                .map(|tok| tok.to_string())
+        }
+    };
+
+    match actual_hex {
+        Some(hex) if hex.eq_ignore_ascii_case(expected_hex) => Ok(()),
+        _ => Err("Downloaded file integrity check failed".to_string()),
+    }
+}
+
+fn launch_installer_file(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("Installer file not found".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: isize,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let verb: Vec<u16> = OsStr::new("open")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let file: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let res = unsafe {
+            ShellExecuteW(
+                0,
+                verb.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1, // SW_SHOWNORMAL
+            )
+        };
+        if res <= 32 {
+            return Err(format!("Failed to launch installer (code {})", res));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("Failed to open installer: {}", e))?;
+        Ok(())
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("Failed to open installer: {}", e))?;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn cancel_update_download(state: State<'_, UpdaterState>) -> bool {
+    state
+        .cancel
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    true
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    state: State<'_, UpdaterState>,
+    url: String,
+    filename: String,
+    expected_size: Option<u64>,
+    expected_sha256: Option<String>,
+) -> Result<String, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    let trimmed_url = url.trim().to_string();
+    if !is_allowed_update_url(&trimmed_url) {
+        return Err("Update URL is not allowed".to_string());
+    }
+    let safe_name = sanitize_installer_filename(&filename)?;
+
+    if state
+        .downloading
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("An update download is already in progress".to_string());
+    }
+    state.cancel.store(false, Ordering::SeqCst);
+
+    let cancel_flag = Arc::clone(&state.cancel);
+    let downloading_flag = Arc::clone(&state.downloading);
+    let app_handle = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = UpdateDownloadGuard(downloading_flag);
+
+        let updates_dir = std::env::temp_dir().join("zoomix-studio-updates");
+        std::fs::create_dir_all(&updates_dir)
+            .map_err(|e| format!("Failed to create updates folder: {}", e))?;
+
+        let final_path = updates_dir.join(&safe_name);
+        if final_path.parent() != Some(updates_dir.as_path()) {
+            return Err("Invalid target installer path".to_string());
+        }
+        let part_path = updates_dir.join(format!("{}.part", safe_name));
+        let _ = std::fs::remove_file(&part_path);
+
+        let total_hint = expected_size.unwrap_or(0);
+        let _ = app_handle.emit(
+            "zoomix:update-progress",
+            UpdateProgressPayload {
+                phase: "downloading".to_string(),
+                downloaded_bytes: 0,
+                total_bytes: total_hint,
+                percent: 0.0,
+                speed_bytes_per_sec: 0.0,
+            },
+        );
+
+        let mut cmd = {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let mut c = std::process::Command::new("curl.exe");
+                c.creation_flags(0x0800_0000);
+                c
+            }
+            #[cfg(target_os = "macos")]
+            {
+                std::process::Command::new("/usr/bin/curl")
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                std::process::Command::new("curl")
+            }
+        };
+
+        let mut child = cmd
+            .args([
+                "-sS",
+                "-f",
+                "-L",
+                "--max-redirs",
+                "5",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--connect-timeout",
+                "20",
+                "--speed-limit",
+                "1024",
+                "--speed-time",
+                "30",
+                "-w",
+                "%{url_effective}",
+                "-o",
+            ])
+            .arg(&part_path)
+            .arg("--")
+            .arg(&trimmed_url)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Failed to start updater download: {}", e))?;
+
+        let started_at = Instant::now();
+        let mut last_sample_time = started_at;
+        let mut last_sample_bytes: u64 = 0;
+        let mut smooth_speed: f64 = 0.0;
+
+        let exit_status = loop {
+            if cancel_flag.load(Ordering::SeqCst) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&part_path);
+                return Err("CANCELLED".to_string());
+            }
+
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    let downloaded = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+                    let now = Instant::now();
+                    let dt = now.duration_since(last_sample_time).as_secs_f64();
+                    if dt >= 0.25 {
+                        let inst_speed = (downloaded.saturating_sub(last_sample_bytes) as f64) / dt;
+                        smooth_speed = if smooth_speed <= 0.0 {
+                            inst_speed
+                        } else {
+                            smooth_speed * 0.65 + inst_speed * 0.35
+                        };
+                        last_sample_time = now;
+                        last_sample_bytes = downloaded;
+                    }
+                    let effective_total = total_hint.max(downloaded);
+                    let percent = if total_hint > 0 {
+                        ((downloaded as f64 / total_hint as f64) * 100.0).clamp(0.0, 99.0)
+                    } else {
+                        0.0
+                    };
+                    let _ = app_handle.emit(
+                        "zoomix:update-progress",
+                        UpdateProgressPayload {
+                            phase: "downloading".to_string(),
+                            downloaded_bytes: downloaded,
+                            total_bytes: effective_total,
+                            percent,
+                            speed_bytes_per_sec: smooth_speed,
+                        },
+                    );
+                    std::thread::sleep(Duration::from_millis(120));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = std::fs::remove_file(&part_path);
+                    return Err(format!("Download monitor failed: {}", e));
+                }
+            }
+        };
+
+        let mut stdout_str = String::new();
+        if let Some(mut out) = child.stdout.take() {
+            let _ = out.read_to_string(&mut stdout_str);
+        }
+        let mut stderr_str = String::new();
+        if let Some(mut err) = child.stderr.take() {
+            let _ = err.read_to_string(&mut stderr_str);
+        }
+
+        if !exit_status.success() {
+            let _ = std::fs::remove_file(&part_path);
+            let msg = stderr_str.trim();
+            return Err(if msg.is_empty() {
+                "Download failed".to_string()
+            } else {
+                msg.to_string()
+            });
+        }
+
+        let effective_url = stdout_str.trim();
+        if !effective_url.is_empty() && !is_allowed_update_url(effective_url) {
+            let _ = std::fs::remove_file(&part_path);
+            return Err("Redirected update URL is not allowed".to_string());
+        }
+
+        let final_size = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        if final_size < 50_000 {
+            let _ = std::fs::remove_file(&part_path);
+            return Err("Downloaded installer is incomplete".to_string());
+        }
+
+        if let Some(expected_hash) = expected_sha256.as_deref() {
+            if !expected_hash.trim().is_empty() {
+                let _ = app_handle.emit(
+                    "zoomix:update-progress",
+                    UpdateProgressPayload {
+                        phase: "verifying".to_string(),
+                        downloaded_bytes: final_size,
+                        total_bytes: final_size,
+                        percent: 99.5,
+                        speed_bytes_per_sec: 0.0,
+                    },
+                );
+                if let Err(err) = verify_file_sha256(&part_path, expected_hash) {
+                    let _ = std::fs::remove_file(&part_path);
+                    return Err(err);
+                }
+            }
+        }
+
+        if final_path.exists() {
+            let _ = std::fs::remove_file(&final_path);
+        }
+        std::fs::rename(&part_path, &final_path)
+            .map_err(|e| format!("Failed to finalize installer: {}", e))?;
+
+        let _ = app_handle.emit(
+            "zoomix:update-progress",
+            UpdateProgressPayload {
+                phase: "launching".to_string(),
+                downloaded_bytes: final_size,
+                total_bytes: final_size,
+                percent: 100.0,
+                speed_bytes_per_sec: 0.0,
+            },
+        );
+
+        launch_installer_file(&final_path)?;
+
+        #[cfg(windows)]
+        {
+            let exit_app = app_handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(800));
+                exit_app.exit(0);
+            });
+        }
+
+        Ok(final_path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Update task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -2959,6 +3403,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(TrackerState::default())
         .manage(NativeCaptureState::default())
+        .manage(UpdaterState::default())
         .setup(|app| {
             #[allow(unused_mut)]
             let mut main_builder = WebviewWindowBuilder::new(
@@ -3025,6 +3470,8 @@ pub fn run() {
             get_desktop_platform,
             get_app_version,
             open_external_url,
+            download_and_install_update,
+            cancel_update_download,
             get_hardware_id,
             set_app_language,
             get_export_dir_state,

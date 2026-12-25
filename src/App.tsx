@@ -3313,7 +3313,11 @@ export default function App() {
         <UpdateModal
           lang={lang}
           updateInfo={updater.updateInfo}
-          onDownload={(url) => void updater.openUpdateUrl(url)}
+          downloadState={updater.downloadState}
+          downloadProgress={updater.downloadProgress}
+          downloadError={updater.downloadError}
+          onStartUpdate={() => void updater.startInAppUpdate()}
+          onCancelDownload={() => void updater.cancelDownload()}
           onDismiss={updater.dismissUpdate}
         />
       )}

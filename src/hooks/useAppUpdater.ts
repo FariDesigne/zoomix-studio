@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { DesktopBridgeApi } from '../utils/tauriBridge';
+import { listen } from '@tauri-apps/api/event';
+import { DesktopBridgeApi, isTauriRuntime } from '../utils/tauriBridge';
 
 export const GITHUB_REPO_OWNER = 'FariDesigne';
 export const GITHUB_REPO_NAME = 'zoomix-studio';
@@ -13,6 +14,7 @@ interface GitHubReleaseAsset {
   name: string;
   size: number;
   browser_download_url: string;
+  digest?: string | null;
 }
 
 interface GitHubReleaseResponse {
@@ -37,7 +39,16 @@ export interface AvailableUpdateInfo {
   downloadUrl: string;
   assetName: string | null;
   assetSizeBytes: number | null;
+  assetSha256: string | null;
   platform: 'windows' | 'macos' | 'other';
+}
+
+export interface UpdateDownloadProgress {
+  phase: 'downloading' | 'verifying' | 'launching';
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBytesPerSec: number;
 }
 
 export type UpdateCheckStatus =
@@ -47,14 +58,20 @@ export type UpdateCheckStatus =
   | 'up-to-date'
   | 'error';
 
+export type UpdateDownloadState =
+  | 'idle'
+  | 'downloading'
+  | 'verifying'
+  | 'launching'
+  | 'launched'
+  | 'error';
+
 function parseVersionParts(raw: string): number[] {
   const cleaned = raw.trim().replace(/^v/i, '').split('-')[0].split('+')[0];
-  return cleaned
-    .split('.')
-    .map((part) => {
-      const n = Number.parseInt(part, 10);
-      return Number.isFinite(n) && n >= 0 ? n : 0;
-    });
+  return cleaned.split('.').map((part) => {
+    const n = Number.parseInt(part, 10);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  });
 }
 
 export function compareSemVer(a: string, b: string): number {
@@ -76,7 +93,8 @@ function isAllowedGithubUrl(url?: string | null): url is string {
   if (!trimmed || /\s/.test(trimmed)) return false;
   return (
     trimmed.startsWith(`https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/`) ||
-    trimmed.startsWith('https://objects.githubusercontent.com/')
+    trimmed.startsWith('https://objects.githubusercontent.com/') ||
+    trimmed.startsWith('https://release-assets.githubusercontent.com/')
   );
 }
 
@@ -118,6 +136,12 @@ function pickBestAsset(
   return null;
 }
 
+function parseSha256Digest(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^sha256:/i, '');
+  return /^[0-9a-f]{64}$/i.test(cleaned) ? cleaned.toLowerCase() : null;
+}
+
 function readDismissedVersion(): string | null {
   try {
     return window.localStorage.getItem(DISMISSED_VERSION_STORAGE_KEY);
@@ -143,13 +167,15 @@ export function useAppUpdater() {
   const [status, setStatus] = useState<UpdateCheckStatus>('idle');
   const [updateInfo, setUpdateInfo] = useState<AvailableUpdateInfo | null>(null);
   const [showModal, setShowModal] = useState(false);
+  const [downloadState, setDownloadState] = useState<UpdateDownloadState>('idle');
+  const [downloadProgress, setDownloadProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const checkForUpdates = useCallback(async (opts?: { manual?: boolean }) => {
     const manual = Boolean(opts?.manual);
     const bridge = getBridge();
     const isDesktop = Boolean(bridge?.isDesktop || bridge?.isTauri || bridge?.isElectron);
 
-    // Only auto-check inside the desktop app; allow manual checks anywhere.
     if (!isDesktop && !manual) {
       return;
     }
@@ -157,8 +183,12 @@ export function useAppUpdater() {
     setStatus('checking');
     try {
       const [rawVersion, rawPlatform] = await Promise.all([
-        bridge?.getAppVersion ? bridge.getAppVersion().catch(() => FALLBACK_APP_VERSION) : Promise.resolve(FALLBACK_APP_VERSION),
-        bridge?.getDesktopPlatform ? bridge.getDesktopPlatform().catch(() => '') : Promise.resolve(''),
+        bridge?.getAppVersion
+          ? bridge.getAppVersion().catch(() => FALLBACK_APP_VERSION)
+          : Promise.resolve(FALLBACK_APP_VERSION),
+        bridge?.getDesktopPlatform
+          ? bridge.getDesktopPlatform().catch(() => '')
+          : Promise.resolve(''),
       ]);
 
       const currentVersion = (rawVersion || FALLBACK_APP_VERSION).trim().replace(/^v/i, '');
@@ -203,6 +233,7 @@ export function useAppUpdater() {
           downloadUrl,
           assetName: asset?.name || null,
           assetSizeBytes: typeof asset?.size === 'number' && asset.size > 0 ? asset.size : null,
+          assetSha256: parseSha256Digest(asset?.digest),
           platform,
         };
 
@@ -229,31 +260,121 @@ export function useAppUpdater() {
     return () => window.clearTimeout(timer);
   }, [checkForUpdates]);
 
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let active = true;
+
+    listen<UpdateDownloadProgress>('zoomix:update-progress', (event) => {
+      if (!active || !event.payload) return;
+      const p = event.payload;
+      setDownloadProgress(p);
+      if (p.phase === 'verifying') {
+        setDownloadState('verifying');
+      } else if (p.phase === 'launching') {
+        setDownloadState('launching');
+      } else {
+        setDownloadState('downloading');
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {
+        // Ignore event subscription failures outside Tauri
+      });
+
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   const dismissUpdate = useCallback(() => {
+    if (
+      downloadState === 'downloading' ||
+      downloadState === 'verifying' ||
+      downloadState === 'launching'
+    ) {
+      return;
+    }
     if (updateInfo?.latestVersion) {
       writeDismissedVersion(updateInfo.latestVersion);
     }
     setShowModal(false);
-  }, [updateInfo?.latestVersion]);
+  }, [downloadState, updateInfo?.latestVersion]);
 
-  const openUpdateUrl = useCallback(async (url: string) => {
-    if (!isAllowedGithubUrl(url)) return;
-    const bridge = getBridge();
-    if (bridge?.openExternalUrl) {
-      try {
-        await bridge.openExternalUrl(url);
-        return;
-      } catch {
-        // Fallback below
-      }
+  const startInAppUpdate = useCallback(async () => {
+    if (!updateInfo) return;
+    if (!isAllowedGithubUrl(updateInfo.downloadUrl)) {
+      setDownloadState('error');
+      setDownloadError('Invalid download URL');
+      return;
     }
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener noreferrer';
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
+
+    const bridge = getBridge();
+    if (!bridge?.downloadAndInstallUpdate || !updateInfo.assetName) {
+      // Fallback only if no native asset/bridge is available (e.g. browser preview)
+      if (bridge?.openExternalUrl) {
+        await bridge.openExternalUrl(updateInfo.downloadUrl).catch(() => {});
+      } else {
+        const anchor = document.createElement('a');
+        anchor.href = updateInfo.downloadUrl;
+        anchor.rel = 'noopener noreferrer';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+      return;
+    }
+
+    setDownloadError(null);
+    setDownloadState('downloading');
+    setDownloadProgress({
+      phase: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: updateInfo.assetSizeBytes ?? 0,
+      percent: 0,
+      speedBytesPerSec: 0,
+    });
+
+    try {
+      await bridge.downloadAndInstallUpdate({
+        url: updateInfo.downloadUrl,
+        filename: updateInfo.assetName,
+        expectedSize: updateInfo.assetSizeBytes,
+        expectedSha256: updateInfo.assetSha256,
+      });
+      setDownloadState('launched');
+      setDownloadProgress((prev) => ({
+        phase: 'launching',
+        downloadedBytes: prev?.totalBytes || updateInfo.assetSizeBytes || 0,
+        totalBytes: prev?.totalBytes || updateInfo.assetSizeBytes || 0,
+        percent: 100,
+        speedBytesPerSec: 0,
+      }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err || '');
+      if (message === 'CANCELLED') {
+        setDownloadState('idle');
+        setDownloadProgress(null);
+        setDownloadError(null);
+        return;
+      }
+      setDownloadState('error');
+      setDownloadError(message || 'Update download failed');
+    }
+  }, [updateInfo]);
+
+  const cancelDownload = useCallback(async () => {
+    const bridge = getBridge();
+    if (bridge?.cancelUpdateDownload) {
+      await bridge.cancelUpdateDownload().catch(() => {});
+    }
   }, []);
 
   return {
@@ -261,8 +382,12 @@ export function useAppUpdater() {
     updateInfo,
     showModal,
     setShowModal,
+    downloadState,
+    downloadProgress,
+    downloadError,
     checkForUpdates,
     dismissUpdate,
-    openUpdateUrl,
+    startInAppUpdate,
+    cancelDownload,
   };
 }
