@@ -1,6 +1,6 @@
 [package]
 name = "zoomix-studio"
-version = "1.0.0"
+version = "1.0.1"
 description = "Zoomix Studio - Desktop Screen Recording & Zoom Video Editor"
 authors = ["Zoomix Studio"]
 edition = "2021"

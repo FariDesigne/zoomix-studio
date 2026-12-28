@@ -1404,6 +1404,7 @@ function renderCardContents(opts: {
   selectedSegment?: ZoomSegment | null;
   showCustomCursorArrow?: boolean;
   is3DTexture?: boolean;
+  spotlightBgDimAlpha?: number;
 }) {
   const {
     ctx,
@@ -1427,6 +1428,7 @@ function renderCardContents(opts: {
     selectedSegment,
     showCustomCursorArrow = true,
     is3DTexture,
+    spotlightBgDimAlpha = 0,
   } = opts;
 
   const isWindowShrunk =
@@ -1452,6 +1454,10 @@ function renderCardContents(opts: {
   if (is3DTexture) {
     ctx.save();
     drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement, bgBounds);
+    if (spotlightBgDimAlpha > 0.005) {
+      ctx.fillStyle = `rgba(4, 6, 12, ${spotlightBgDimAlpha.toFixed(3)})`;
+      ctx.fillRect(bgBounds.x, bgBounds.y, bgBounds.w, bgBounds.h);
+    }
     ctx.restore();
   }
   if (isWindowShrunk) {
@@ -1989,6 +1995,30 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   // 1. Background Layer
   drawStudioBackgroundLayer(ctx, canvasWidth, canvasHeight, background, bgImageElement);
 
+  // For vertical/narrow/square/non-16:9 aspect ratios, extend active Spotlight dimming across
+  // the entire canvas background so bright or colored backgrounds never distract from focus.
+  const isWidescreen16x9 =
+    frame.aspectRatio === '16:9' ||
+    (frame.aspectRatio === 'auto' &&
+      Math.abs(canvasWidth / Math.max(1, canvasHeight) - 16 / 9) < 0.08);
+  let spotlightBgDimAlpha = 0;
+  if (!isWidescreen16x9 && overlaySegments && overlaySegments.length > 0) {
+    for (const seg of overlaySegments) {
+      if (seg.kind !== 'spotlight') continue;
+      const fade = computeOverlayFade(seg, currentTime);
+      if (fade > 0.01) {
+        const a = Math.max(0.1, Math.min(0.95, seg.intensity)) * fade;
+        if (a > spotlightBgDimAlpha) spotlightBgDimAlpha = a;
+      }
+    }
+  }
+  if (spotlightBgDimAlpha > 0.005) {
+    ctx.save();
+    ctx.fillStyle = `rgba(4, 6, 12, ${spotlightBgDimAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+    ctx.restore();
+  }
+
   // 2. Camera State, Zoom Transitions & Card Layout
   const baseCamera = computeCameraStateAtTime(
     currentTime,
@@ -2067,6 +2097,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
         selectedSegment,
         showCustomCursorArrow,
         is3DTexture: true,
+        spotlightBgDimAlpha,
       });
       offCtx.restore();
 
